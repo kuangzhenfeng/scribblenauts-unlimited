@@ -14,6 +14,7 @@ import {
   QUIZ_SHADOW,
   QUIZ_RADIUS_MD,
 } from './quizStyle';
+import { t } from '@/core/i18n/I18n';
 
 export class QuizQuestionCard {
   private readonly el: HTMLDivElement;
@@ -68,6 +69,20 @@ export class QuizQuestionCard {
     this.hintEl.textContent = hint;
     this.hintEl.style.display = hint ? 'block' : 'none';
     this.setState('idle');
+  }
+
+  /** AI 模式：请求期间显示"思考中…"占位，请求结束后由 setQuestion 覆盖 */
+  setThinking(thinking: boolean): void {
+    if (thinking) {
+      this.promptEl.textContent = t('quiz.aiThinking');
+      this.hintEl.textContent = '';
+      this.hintEl.style.display = 'none';
+    }
+  }
+
+  /** 流式上屏：在现有题面文本后追加一段增量（AI 模式逐字/逐段显示） */
+  appendText(delta: string): void {
+    this.promptEl.textContent = `${this.promptEl.textContent ?? ''}${delta}`;
   }
 
   /** 将答案状态反馈到任务条，和情境 toast 形成同一条反馈链。 */

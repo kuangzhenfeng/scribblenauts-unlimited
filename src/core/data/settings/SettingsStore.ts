@@ -32,6 +32,18 @@ export interface SettingsData {
   filterBasicQuestions: boolean;
   /** 简易问答模式历史最高分（累计答对题数） */
   quizHighScore: number;
+  /** AI 对话引导开关（简易问答模式，默认关闭） */
+  aiEnabled: boolean;
+  /** OpenAI 兼容 API Base URL */
+  aiBaseUrl: string;
+  /** API Key（仅保存在本机浏览器） */
+  aiApiKey: string;
+  /** 模型名 */
+  aiModel: string;
+  /** AI 思考开关：是否启用模型推理（默认关闭） */
+  aiThinking: boolean;
+  /** AI 思考等级（0~2，对应 low/medium/high，默认中等=1） */
+  aiThinkingLevel: number;
 }
 
 const KEY = 'scribblenauts.settings';
@@ -45,6 +57,12 @@ const DEFAULTS: SettingsData = {
   touchControls: 'auto',
   filterBasicQuestions: true,
   quizHighScore: 0,
+  aiEnabled: false,
+  aiBaseUrl: '',
+  aiApiKey: '',
+  aiModel: '',
+  aiThinking: false,
+  aiThinkingLevel: 1,
 };
 
 /** 读取设置，缺失/解析失败/环境不可用回退 DEFAULTS */
@@ -62,6 +80,12 @@ export function loadSettings(): SettingsData {
       touchControls: normalizeTouchControls(parsed.touchControls),
       filterBasicQuestions: normalizeBoolean(parsed.filterBasicQuestions, DEFAULTS.filterBasicQuestions),
       quizHighScore: normalizeHighScore(parsed.quizHighScore),
+      aiEnabled: normalizeBoolean(parsed.aiEnabled, DEFAULTS.aiEnabled),
+      aiBaseUrl: normalizeString(parsed.aiBaseUrl, DEFAULTS.aiBaseUrl),
+      aiApiKey: normalizeString(parsed.aiApiKey, DEFAULTS.aiApiKey),
+      aiModel: normalizeString(parsed.aiModel, DEFAULTS.aiModel),
+      aiThinking: normalizeBoolean(parsed.aiThinking, DEFAULTS.aiThinking),
+      aiThinkingLevel: normalizeTierNumber(parsed.aiThinkingLevel, DEFAULTS.aiThinkingLevel),
     };
   } catch {
     // localStorage 不可用（隐私模式等）或 JSON 解析失败
@@ -102,6 +126,16 @@ function normalizeTouchControls(v: unknown): TouchControlsPref {
 /** 规范化布尔偏好，非布尔值回退默认 */
 function normalizeBoolean(v: unknown, def: boolean): boolean {
   return typeof v === 'boolean' ? v : def;
+}
+
+/** 规范化字符串偏好，非字符串回退默认 */
+function normalizeString(v: unknown, def: string): string {
+  return typeof v === 'string' ? v : def;
+}
+
+/** 规范化三档整数（0/1/2），非法值回退默认 */
+function normalizeTierNumber(v: unknown, def: number): number {
+  return v === 0 || v === 1 || v === 2 ? v : def;
 }
 
 /** 规范化最高分，非负整数，非法值回退 0 */

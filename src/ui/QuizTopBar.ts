@@ -37,6 +37,7 @@ export interface QuizTopBarCallbacks {
   onLanguage: (lang: Lang) => void;
   onSeedReset: () => void;
   onFilterBasicChange: (next: boolean) => void;
+  onAiToggle: (next: boolean) => void;
 }
 
 const TIER_I18N_KEY: Record<DifficultyTier, 'quiz.tierBasic' | 'quiz.tierIntermediate' | 'quiz.tierMaster'> = {
@@ -61,6 +62,7 @@ export class QuizTopBar {
   private standard: DifficultyStandard;
   private language: Lang;
   private filterBasic: boolean;
+  private aiEnabled: boolean;
   private readonly outsideListener: (event: PointerEvent) => void;
   private readonly keyListener: (event: KeyboardEvent) => void;
 
@@ -69,6 +71,7 @@ export class QuizTopBar {
     this.standard = standard;
     this.language = getLang();
     this.filterBasic = loadSettings().filterBasicQuestions;
+    this.aiEnabled = loadSettings().aiEnabled;
     this.cb = cb;
     QuizTopBar.injectStyle();
 
@@ -304,6 +307,22 @@ export class QuizTopBar {
       `font-family:${UI_FONT}`, `color:${QUIZ_INK}`, 'box-sizing:border-box',
     ].join(';');
 
+    popover.appendChild(this._groupLabel(t('quiz.aiEnabled')));
+    const aiRow = document.createElement('div');
+    aiRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:8px';
+    const aiLabel = document.createElement('span');
+    aiLabel.style.cssText = `flex:1;font-size:12px;font-weight:700;color:${QUIZ_INK_SOFT}`;
+    aiLabel.textContent = this.aiEnabled ? t('quiz.aiOn') : t('quiz.aiOff');
+    aiRow.appendChild(aiLabel);
+    const aiToggle = this._buildToggle(this.aiEnabled, (next) => {
+      this.aiEnabled = next;
+      aiLabel.textContent = next ? t('quiz.aiOn') : t('quiz.aiOff');
+      sfx.play('ui');
+      this.cb.onAiToggle(next);
+    }, t('quiz.aiEnabled'));
+    aiRow.appendChild(aiToggle);
+    popover.appendChild(aiRow);
+
     popover.appendChild(this._groupLabel(t('quiz.standard')));
     const standardGroup = this._buttonGroup();
     for (const standard of STANDARDS) {
@@ -462,12 +481,12 @@ export class QuizTopBar {
   }
 
   /** toggle 开关组件：拨片位移 + 背景变化（与设置页 toggle 同语义，简易模式无注入样式） */
-  private _buildToggle(checked: boolean, onToggle: (next: boolean) => void): HTMLButtonElement {
+  private _buildToggle(checked: boolean, onToggle: (next: boolean) => void, ariaLabel = t('quiz.filterBasic')): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.role = 'switch';
     btn.className = 'quiz-toggle';
-    btn.setAttribute('aria-label', t('quiz.filterBasic'));
+    btn.setAttribute('aria-label', ariaLabel);
     btn.setAttribute('aria-checked', String(checked));
     btn.style.cssText = [
       'position:relative', 'width:52px', 'height:44px', 'flex:none', 'padding:0',

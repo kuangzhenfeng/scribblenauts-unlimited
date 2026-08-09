@@ -44,6 +44,7 @@ import type { DifficultyTier, DifficultyStandard } from '@/core/types/question';
 import { CEFR_WORD_COUNTS, FREQ_WORD_COUNTS } from '@/core/data/questions/word-metadata';
 import { CEFR_QUESTION_COUNTS, FREQ_QUESTION_COUNTS } from '@/core/data/questions/bank';
 import { generateSeed } from '@/util/rng';
+import { testConnection } from '@/core/ai/client';
 
 export class SettingsScene extends Phaser.Scene {
   private overlay!: HTMLDivElement;
@@ -276,6 +277,7 @@ export class SettingsScene extends Phaser.Scene {
     cards.appendChild(this._audioCard(settings));
     cards.appendChild(this._controlCard(settings));
     cards.appendChild(this._difficultyCard());
+    cards.appendChild(this._aiCard(settings));
     cards.appendChild(this._dataCard());
 
     shell.appendChild(cards);
@@ -903,6 +905,168 @@ export class SettingsScene extends Phaser.Scene {
     row.appendChild(toggle);
     row.appendChild(label);
     row.appendChild(hint);
+    return row;
+  }
+
+  // ——— AI 支持卡 ———
+
+  /**
+   * AI 卡：开关 + Base URL / API Key / Model 输入框 + 测试连接。
+   * 输入框 input 事件即时持久化（与滑块同风格）；测试连接实时读取三个输入框
+   * 当前值构建 ChatConfig，不依赖已保存的 settings，保证"填完立刻测试"可用。
+   */
+  private _aiCard(s: SettingsData): HTMLDivElement {
+    const wrap = document.createElement('div');
+
+    // 开关行
+    const toggle = this._toggle(s.aiEnabled, (next) => {
+      this._persist({ aiEnabled: next });
+      sfx.play('ui');
+    });
+    toggle.ariaLabel = t('settings.aiEnabled');
+    const toggleLabel = document.createElement('div');
+    toggleLabel.className = 'set-label';
+    toggleLabel.style.flex = '1';
+    toggleLabel.textContent = t('settings.aiEnabled');
+    const toggleRow = document.createElement('div');
+    toggleRow.className = 'set-row';
+    toggleRow.appendChild(toggle);
+    toggleRow.appendChild(toggleLabel);
+    wrap.appendChild(toggleRow);
+
+    // 三个输入框：Base URL / API Key / Model
+    const baseUrlInput = this._aiInput('aiBaseUrl', 'text', s.aiBaseUrl, t('settings.aiBaseUrlPh'));
+    baseUrlInput.setAttribute('aria-label', t('settings.aiBaseUrl'));
+    wrap.appendChild(this._aiInputRow(t('settings.aiBaseUrl'), baseUrlInput));
+
+    const apiKeyInput = this._aiInput('aiApiKey', 'password', s.aiApiKey, '');
+    apiKeyInput.setAttribute('aria-label', t('settings.aiApiKey'));
+    apiKeyInput.setAttribute('autocomplete', 'off');
+    wrap.appendChild(this._aiInputRow(t('settings.aiApiKey'), apiKeyInput));
+
+    const modelInput = this._aiInput('aiModel', 'text', s.aiModel, t('settings.aiModelPh'));
+    modelInput.setAttribute('aria-label', t('settings.aiModel'));
+    wrap.appendChild(this._aiInputRow(t('settings.aiModel'), modelInput));
+
+    // 思考开关 + 思考等级滑条（默认关闭思考，等级默认中等=1）
+    const thinkToggle = this._toggle(s.aiThinking, (next) => {
+      this._persist({ aiThinking: next });
+      sfx.play('ui');
+    });
+    thinkToggle.ariaLabel = t('settings.aiThinking');
+    const thinkLabel = document.createElement('div');
+    thinkLabel.className = 'set-label';
+    thinkLabel.style.flex = '1';
+    thinkLabel.textContent = t('settings.aiThinking');
+    const thinkRow = document.createElement('div');
+    thinkRow.className = 'set-row';
+    thinkRow.appendChild(thinkToggle);
+    thinkRow.appendChild(thinkLabel);
+    wrap.appendChild(thinkRow);
+
+    // 思考等级滑条：0/1/2 三档（低/中/高），跟随思考开关禁用
+    const levelSlider = document.createElement('input');
+    levelSlider.type = 'range';
+    levelSlider.min = '0';
+    levelSlider.max = '2';
+    levelSlider.step = '1';
+    levelSlider.value = String(s.aiThinkingLevel);
+    levelSlider.className = 'set-slider';
+    levelSlider.setAttribute('aria-label', t('settings.aiThinkingLevel'));
+    this._applySliderFill(levelSlider);
+    levelSlider.disabled = !s.aiThinking;
+    const levelValue = document.createElement('div');
+    levelValue.className = 'set-value';
+    levelValue.textContent = t('settings.aiLevel' + s.aiThinkingLevel as 'settings.aiLevel0');
+    levelSlider.addEventListener('input', () => {
+      const v = parseInt(levelSlider.value, 10) as 0 | 1 | 2;
+      this._applySliderFill(levelSlider);
+      levelValue.textContent = t(`settings.aiLevel${v}`);
+      this._persist({ aiThinkingLevel: v });
+    });
+    thinkToggle.addEventListener('click', () => {
+      levelSlider.disabled = thinkToggle.getAttribute('aria-checked') !== 'true';
+    });
+    const levelLabel = document.createElement('div');
+    levelLabel.className = 'set-label';
+    levelLabel.style.flex = '1';
+    levelLabel.textContent = t('settings.aiThinkingLevel');
+    const levelRow = document.createElement('div');
+    levelRow.className = 'set-row';
+    levelRow.appendChild(levelLabel);
+    levelRow.appendChild(levelSlider);
+    levelRow.appendChild(levelValue);
+    wrap.appendChild(levelRow);
+
+    // 测试连接按钮 + 状态行
+    const status = document.createElement('div');
+    status.className = 'set-status';
+    status.setAttribute('aria-live', 'polite');
+    const testBtn = document.createElement('button');
+    testBtn.type = 'button';
+    testBtn.className = 'set-btn-try';
+    testBtn.textContent = t('settings.aiTest');
+    testBtn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      testBtn.disabled = true;
+      status.textContent = t('settings.aiTestLoading');
+      status.dataset.state = '';
+      const result = await testConnection({
+        baseUrl: baseUrlInput.value.trim(),
+        apiKey: apiKeyInput.value.trim(),
+        model: modelInput.value.trim(),
+      });
+      testBtn.disabled = false;
+      if (result.ok) {
+        status.dataset.state = '';
+        status.textContent = t('settings.aiTestOk');
+      } else {
+        status.dataset.state = 'error';
+        status.textContent = t('settings.aiTestFail', { msg: result.message ?? String(result.status ?? '') });
+      }
+    });
+    const testRow = document.createElement('div');
+    testRow.className = 'set-row';
+    testRow.appendChild(testBtn);
+    wrap.appendChild(testRow);
+    wrap.appendChild(status);
+
+    const hint = document.createElement('div');
+    hint.className = 'set-hint';
+    hint.textContent = t('settings.aiConfigHint');
+    wrap.appendChild(hint);
+
+    return this._card(0.3, this._head(ICON_SPARKLES, t('settings.ai'), t('settings.aiDesc')), wrap);
+  }
+
+  /** AI 输入框：非受控，input 事件即时持久化到指定字段（与滑块 onInput 同风格） */
+  private _aiInput(
+    field: 'aiBaseUrl' | 'aiApiKey' | 'aiModel',
+    type: 'text' | 'password',
+    value: string,
+    placeholder: string,
+  ): HTMLInputElement {
+    const input = document.createElement('input');
+    input.type = type;
+    input.className = 'set-seed-input';
+    input.value = value;
+    input.placeholder = placeholder;
+    input.spellcheck = false;
+    input.addEventListener('input', () => {
+      this._persist({ [field]: input.value.trim() });
+    });
+    return input;
+  }
+
+  /** AI 输入行：标签 + 输入框 */
+  private _aiInputRow(label: string, input: HTMLInputElement): HTMLDivElement {
+    const row = document.createElement('div');
+    row.className = 'set-row';
+    const l = document.createElement('div');
+    l.className = 'set-label';
+    l.textContent = label;
+    row.appendChild(l);
+    row.appendChild(input);
     return row;
   }
 
