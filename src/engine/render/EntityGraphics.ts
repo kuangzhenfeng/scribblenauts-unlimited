@@ -4,11 +4,14 @@
  *  - sprite：Phaser.GameObjects.Sprite + Atlas 帧动画，每帧仅同步位置/帧/翻转/tint，零重绘开销；
  *    参数化颜色（bodyColor 等）经 setTint 染色，对齐行业做法（每对象一套美术 + tint）。
  *  - 装备特例：wing/bullet 暂无 atlas，使用本文件内的程序化 Graphics 绘制；
+ *  - AI 生成物品：rendererId='ai-gen'，按 drawParams.parts 矢量部件指令实时绘制涂鸦物体
+ *    （绘制逻辑在 AiVectorDraw.ts，本文件只做分派与状态同步）；
  *  - 兜底：rendererId 未注册或 atlas 缺图，内联 Graphics 绘制
  *    按 drawParams.color/w/h 染色的矩形 + 粗黑描边 + 白色问号，便于识别待接入条目。
  *
  * 形容词 color 写入 e.state.colorOverride：
  *  - sprite 路径 → setTint(colorOverride)（整体单色染色）
+ *  - AI 路径 → 主色替换（所有部件 fill 用 override 色，描边/瞳色/高光保留）
  *  - 兜底路径 → colorOverride 优先覆盖 drawParams.color 作为矩形填充色
  */
 
@@ -19,6 +22,8 @@ import { hexToNum } from './VectorDraw';
 import { registerAllRenderers } from './renderers';
 import type { SpriteRendererDef } from './SpriteSheet';
 import { ensureSpriteAnims, frameForState, animKeyForState } from './SpriteSheet';
+import { normalizeParts } from '@/core/ai/aiSpec';
+import { drawAiParts, drawAiFallback, drawAiShadow } from './AiVectorDraw';
 
 let _renderersRegistered = false;
 const CHARACTER_VISUAL_SCALE = 1.24;
@@ -61,6 +66,13 @@ export function createEntityGraphics(
     _drawEquipment(g, e);
     return g;
   }
+  // AI 生成物品：按 drawParams.parts 矢量部件指令实时绘制涂鸦物体（无 atlas，实时 Graphics）
+  if (e.rendererId === 'ai-gen') {
+    const g = scene.add.graphics();
+    e.gameObject = g;
+    _drawAiGenerated(g, e);
+    return g;
+  }
   const entry = getRendererEntry(e.rendererId);
 
   if (entry?.kind === 'sprite' && scene.textures.exists(entry.def.atlasKey)) {
@@ -97,6 +109,13 @@ export function syncGraphics(e: GameEntity): void {
     if (!g) return;
     g.clear();
     _drawEquipment(g, e);
+    return;
+  }
+  if (e.rendererId === 'ai-gen') {
+    const g = e.gameObject as Phaser.GameObjects.Graphics | undefined;
+    if (!g) return;
+    g.clear();
+    _drawAiGenerated(g, e);
     return;
   }
   const entry = getRendererEntry(e.rendererId);
@@ -174,6 +193,36 @@ function _drawFallback(g: Phaser.GameObjects.Graphics, e: GameEntity): void {
   // 下部点
   g.fillStyle(0xffffff, 1);
   g.fillRect(-1, r * 1.6, 2, 2);
+}
+
+/**
+ * AI 生成物品绘制：按 drawParams.parts 矢量部件指令实时绘制涂鸦物体（对齐原版卡通风格）。
+ * 部件坐标 0~1 归一化，映射到 canvasSize = max(w,h)×1.3 的本地画布（中心=实体原点）；
+ * 复数形容词 color 经 colorOverride 主色替换，size 经 state.scale 缩放。
+ * parts 为空/非法时回退 drawAiFallback（按 shape 画主色实心形状）。
+ * 绘制逻辑在 AiVectorDraw.ts，本函数只做参数读取与状态同步；每帧由 syncGraphics 全量重绘。
+ */
+function _drawAiGenerated(g: Phaser.GameObjects.Graphics, e: GameEntity): void {
+  g.setPosition(e.bodyPositionX, e.bodyPositionY);
+  g.setRotation(e.bodyAngle);
+  g.setScale(e.state.scale, e.state.scale);
+  g.setDepth(e.layer + e.bodyPositionY * 0.001);
+  g.setVisible(!e.hidden && !e.dead);
+
+  const p = e.drawParams as { color?: string; shape?: string; parts?: unknown; w?: number; h?: number };
+  const w = (p.w as number) ?? 48;
+  const h = (p.h as number) ?? 48;
+  const fillColor = hexToNum(e.state.colorOverride ?? p.color ?? '#8b94a8');
+  const canvasSize = Math.max(w, h) * 1.3;
+
+  // AI 返回的 parts 经归一化容错校验；非法/空 → 兜底实心形状
+  const parts = normalizeParts(p.parts);
+  if (parts.length === 0) {
+    drawAiFallback(g, w, h, fillColor, (p.shape as 'box' | 'circle' | 'triangle' | 'diamond') ?? 'box');
+    return;
+  }
+  drawAiParts(g, parts, canvasSize, e.state.colorOverride);
+  drawAiShadow(g, w, h);
 }
 
 /** 熔岩专用火舌：保持透明外轮廓与暖色内焰，不改变物理尺寸。 */

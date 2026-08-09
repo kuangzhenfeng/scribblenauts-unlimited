@@ -38,15 +38,16 @@ import { SpawnFx } from '@/fx/SpawnFx';
 import { ensureParticleTextures } from '@/fx/particleTexture';
 import { music } from '@/audio/MusicDirector';
 import { sfx } from '@/audio/SoundEffects';
-import { L, t, type Lang } from '@/core/i18n/I18n';
+import { L, t, entryName, getLang, type Lang } from '@/core/i18n/I18n';
 import type { GameEntity } from '@/game/Entity';
 import type { ParseCandidate } from '@/core/lex/InputParser';
 import { parse } from '@/core/lex/InputParser';
 import type { Question, DifficultyTier, DifficultyStandard } from '@/core/types/question';
 import { log } from '@/util/log';
 import { generateSeed, hashString, mulberry32 } from '@/util/rng';
-import { AiDirector } from '@/core/ai/director';
+import { AiDirector, type AiItemSpec } from '@/core/ai/director';
 import type { DictEntry } from '@/core/types/dictionary';
+import { getAdjective } from '@/core/data/dictionary/adjectives';
 
 /** 为每次进入简易模式创建独立会话种子，避免复用存档中的上一轮题序。 */
 export function createQuizSessionSeed(previousSeed: string): string {
@@ -69,11 +70,19 @@ const NEXT_DELAY = 1200;
 /** AI 模式答对后等待 AI 祝贺的最大时长（ms），超时强制切题，避免卡死 */
 const AI_WAIT_MS = 3500;
 
+/** 最近开放需求去重窗口长度（超出则从头部弹出） */
+const MAX_RECENT_OPEN_NEEDS = 6;
+
 /** 难度档 → AI 措辞档（system prompt 提示用词） */
 function tierToAiWord(tier: DifficultyTier): 'basic' | 'medium' | 'hard' {
   if (tier === 1) return 'basic';
   if (tier === 3) return 'hard';
   return 'medium';
+}
+
+/** AI 物品规格名：按当前语言取中文/英文名（renderer 渲染用名，判定用双语描述） */
+function specZh(spec: AiItemSpec): string {
+  return getLang() === 'zh' ? spec.zh : spec.en;
 }
 
 /**
@@ -138,6 +147,8 @@ export class QuizScene extends Phaser.Scene {
   private previousCanvasBackground = '';
   /** AI 对话引导是否开启（跟随设置） */
   private aiEnabled = false;
+  /** 使用 AI 生成物品是否开启（跟随设置，独立于 aiEnabled） */
+  private aiGenerateEnabled = false;
   /** AI 对话管理器（未开启为 undefined） */
   private aiDirector: AiDirector | undefined;
   /** AI 请求竞态令牌：切题/重洗/退场递增，过期响应据此丢弃 */
@@ -148,6 +159,10 @@ export class QuizScene extends Phaser.Scene {
   private currentCreature: DictEntry | undefined;
   /** 答对后 AI 祝贺的兜底切题 timer（AI 提前返回则清除） */
   private aiCorrectTimer: number | undefined;
+  /** 当前开放需求文本（AI 生成物品模式，判断题面） */
+  private currentOpenNeed: string | undefined;
+  /** 最近开放需求（去重避免 AI 每轮出同一需求，最多保留 6 条） */
+  private recentOpenNeeds: string[] = [];
 
   constructor() {
     super({ key: 'QuizScene' });
@@ -159,9 +174,12 @@ export class QuizScene extends Phaser.Scene {
     this.ready = false;
     this.paused = false;
     this.aiEnabled = loadSettings().aiEnabled;
+    this.aiGenerateEnabled = loadSettings().aiGenerate;
     this.aiDirector = undefined;
     this.aiTurnSeq = 0;
     this.aiCorrectTimer = undefined;
+    this.currentOpenNeed = undefined;
+    this.recentOpenNeeds = [];
     // Phaser 4 不自动调用 scene.shutdown()，须显式绑到 SHUTDOWN 事件，
     // 否则切场景时 DOM 浮层（顶栏/任务卡/键盘/HUD）残留不清理（对齐 Phaser 生命周期标准用法）
     this.events.once('shutdown', this.shutdown, this);
@@ -189,8 +207,8 @@ export class QuizScene extends Phaser.Scene {
     this.questionSeed = this.pendingQuestionSeed ?? createQuizSessionSeed(saveData.questionSeed);
     this.pendingQuestionSeed = undefined;
     this.roundPicker = new QuizRoundPicker(this.tier, this.standard, this.questionSeed, loadSettings().filterBasicQuestions);
-    // AI 开启时创建对话管理器（难度档措辞随当前档位）
-    if (this.aiEnabled) {
+    // AI 开启时创建对话管理器（难度档措辞随当前档位；开放问答复用同一管理器）
+    if (this.aiEnabled || this.aiGenerateEnabled) {
       this.aiDirector = new AiDirector({ tierWord: tierToAiWord(this.tier) });
     }
     // 物品落点 RNG：以 questionSeed 派生独立子流，与题序 RNG 解耦（同 seed 同落点序列）
@@ -220,6 +238,7 @@ export class QuizScene extends Phaser.Scene {
       onSeedReset: () => this._resetQuestionSeed(),
       onFilterBasicChange: (next) => this._onFilterBasicChange(next),
       onAiToggle: (next) => this._onAiToggle(next),
+      onAiGenerateToggle: (next) => this._onAiGenerateToggle(next),
     });
     this.topBar.render(0, 0, 0);
     this.questionCard = new QuizQuestionCard();
@@ -351,6 +370,11 @@ export class QuizScene extends Phaser.Scene {
 
   /** 玩家点选名词候选 / 按生成 → 复用 parse 解析形容词+名词 → 生成物品 → 判定 */
   private _onPick(fullText: string): void {
+    // AI 生成物品模式优先：开放问答（题目由 AI 生成，判定开放，非内置物品走 AI spec）
+    if (this._openMode()) {
+      this._onOpenPick(fullText);
+      return;
+    }
     if (!this.currentQuestion || !this.creatureEntity) return;
     // 复用 InputParser.parse 统一解析：与主游戏 Notebook 同构（DRY，不独立分词）
     const candidates = parse(fullText, 'spawn') as ParseCandidate[];
@@ -425,26 +449,35 @@ export class QuizScene extends Phaser.Scene {
 
   /** 切下一题：推进回合（物品 ttl 递减 + 过期销毁）→ 换生物 → 出新题面 */
   private _nextQuestion(): void {
-    if (!this.roundPicker.hasQuestion) {
-      log.warn('quiz pool empty');
-      return;
-    }
     // 使上一题在途 AI 响应失效（含 AI 祝贺兜底切题）
     this._invalidateAi();
     // 推进一回合：物品 ttl-1，过期销毁
     this.roundPicker.tickItems((entityId) => this._expireItem(entityId));
 
-    const state = this.roundPicker.next();
-    if (!state) return;
-    this.currentQuestion = state.question;
-    this.currentCreature = state.creature;
+    // AI 生成物品模式：不消费题池，题目由 AI 现场生成；否则取题库下一题
+    const open = this._openMode();
+    const openState = open ? this.roundPicker.nextOpen() : undefined;
+    const quizState = open ? undefined : this.roundPicker.next();
+    if (!open && !quizState) {
+      log.warn('quiz pool empty');
+      return;
+    }
+    if (open && openState) {
+      this.currentQuestion = undefined;
+      this.currentOpenNeed = undefined;
+    } else if (quizState) {
+      this.currentQuestion = quizState.question;
+    }
+    const creature = openState?.creature ?? quizState?.creature;
+    if (!creature) return;
+    this.currentCreature = creature;
 
     // 换提问生物：销毁旧的，生成新的
     if (this.creatureEntity) {
       this._destroyEntity(this.creatureEntity);
       this.creatureEntity = undefined;
     }
-    const entry = getEntry(state.creature.id);
+    const entry = getEntry(creature.id);
     if (entry) {
       const r = this.spawner.spawnEntry(entry, undefined, CREATURE_X, CREATURE_Y, undefined, 'levelSpawn');
       if (r.entity) {
@@ -456,17 +489,26 @@ export class QuizScene extends Phaser.Scene {
     }
 
     // 展示题面（写入任务卡，含难度档与提示）
-    const hint = state.question.hint ? L(state.question.hint) : t('quiz.hint');
-    if (this._aiActive()) {
-      // AI 模式：先放"思考中"占位，异步向 AI 要开场引导（流式上屏）
+    const round = openState?.round ?? quizState?.round ?? 0;
+    if (this._openMode()) {
+      // AI 生成物品模式：流式显示 AI 现场生成的需求
       this.questionCard.setThinking(true);
       this._applyViewport();
-      this._requestAi('opening', state.question, state.creature);
-    } else {
-      this._renderQuestionCard(L(state.question.prompt), hint);
+      this._requestOpenQuestion(creature);
+    } else if (quizState) {
+      const q = quizState.question;
+      const hint = q.hint ? L(q.hint) : t('quiz.hint');
+      if (this._aiActive()) {
+        // 对话引导模式：先放"思考中"占位，异步向 AI 要开场引导（流式上屏）
+        this.questionCard.setThinking(true);
+        this._applyViewport();
+        this._requestAi('opening', q, creature);
+      } else {
+        this._renderQuestionCard(L(q.prompt), hint);
+      }
     }
-    this.topBar.render(state.round, this.roundPicker.currentScore, this.roundPicker.currentStreak);
-    log.info('quiz next question', { round: state.round, creature: state.creature.id, q: state.question.id });
+    this.topBar.render(round, this.roundPicker.currentScore, this.roundPicker.currentStreak);
+    log.info('quiz next question', { round, creature: creature.id, open: this._openMode() });
   }
 
   /** 将题面写入任务条并重算视口（题面长度会改变任务条高度，AI 与普通模式共用） */
@@ -478,6 +520,13 @@ export class QuizScene extends Phaser.Scene {
   /** AI 是否处于激活且可用的状态（开关开 + 三者配置齐全 + 管理器存在） */
   private _aiActive(): boolean {
     if (!this.aiEnabled || !this.aiDirector) return false;
+    const s = loadSettings();
+    return Boolean(s.aiBaseUrl && s.aiApiKey && s.aiModel);
+  }
+
+  /** AI 生成物品模式是否激活（开关开 + 三者配置齐全 + 管理器存在，独立于 _aiActive） */
+  private _openMode(): boolean {
+    if (!this.aiGenerateEnabled || !this.aiDirector) return false;
     const s = loadSettings();
     return Boolean(s.aiBaseUrl && s.aiApiKey && s.aiModel);
   }
@@ -563,6 +612,222 @@ export class QuizScene extends Phaser.Scene {
     this.time.delayedCall(NEXT_DELAY, () => this._nextQuestion());
   }
 
+  // ——— AI 生成物品开放问答子流程 ———
+  //
+  // 与 _requestAi 共用 aiTurnSeq/aiAbort/aiCorrectTimer 竞态机制：任何新请求/切题/
+  // 重洗/退场都会递增令牌并 abort 上一请求，过期响应一律丢弃，不会覆盖新题面。
+
+  /**
+   * 开放模式玩家输入：内置词直接生成 + AI 判定；非内置词先向 AI 要视觉规格再生成 + 判定。
+   */
+  private _onOpenPick(fullText: string): void {
+    if (!this.creatureEntity) return;
+    const candidates = parse(fullText, 'spawn') as ParseCandidate[];
+    if (candidates.length > 0) {
+      this._openSpawnAndJudge(candidates[0]!);
+      return;
+    }
+    // 非内置词：走 AI spec → 生成 → 判定
+    log.warn('quiz open parse empty, requesting AI spec', { text: fullText });
+    this._requestOpenSpec(fullText, this.currentCreature);
+  }
+
+  /** 内置词生成 + AI 开放判定（复用现有 spawnCandidate，判定改由 AI 完成） */
+  private _openSpawnAndJudge(candidate: ParseCandidate): void {
+    if (!this.creatureEntity) return;
+    const spawnX = this.creatureEntity.bodyPositionX + (this.spawnRng() * 2 - 1) * SPAWN_RANDOM_RANGE;
+    const spawnY = this.creatureEntity.bodyPositionY + SPAWN_OFFSET_Y;
+    const r = this.spawner.spawnCandidate(candidate, spawnX, spawnY);
+    if (r.reason) {
+      log.warn('quiz open spawn rejected', { reason: r.reason });
+      this.roundPicker.recordWrong();
+      this.questionCard.setState('wrong');
+      this.hud.render(t('quiz.wrong'));
+      this.topBar.render(this.roundPicker.currentRound, this.roundPicker.currentScore, this.roundPicker.currentStreak);
+      return;
+    }
+    if (r.entity) this.roundPicker.trackItem(r.entity.id);
+    const spawnScreen = this.camera.worldToScreen(spawnX, spawnY);
+    if (r.entity) this.spawnFx.playSpawn(r.entity, spawnScreen.x, spawnScreen.y);
+    // 物品名：当前语言词条名；描述：形容词本地化名 + 名词名（供 AI 判断）
+    const nounName = entryName(getEntry(candidate.noun.entryId)) || candidate.noun.text;
+    const adjNames = candidate.adjectives
+      .map((a) => entryName(getAdjective(a.adjId)) || a.text)
+      .filter(Boolean);
+    const desc = adjNames.length > 0 ? `${adjNames.join(' ')} ${nounName}` : nounName;
+    this._requestOpenJudge(nounName, desc, this.currentCreature);
+  }
+
+  /**
+   * 非内置输入 → AI 视觉规格 → 合成临时词条 → 生成 → 判定。
+   * spec 失败：toast 提示换说法，不生成不判分（题可重试）。
+   */
+  private _requestOpenSpec(text: string, creature: DictEntry | undefined): void {
+    if (!creature) return;
+    const seq = ++this.aiTurnSeq;
+    this.aiAbort?.abort();
+    const controller = new AbortController();
+    this.aiAbort = controller;
+    const director = this.aiDirector;
+    if (!director) return;
+    void (async () => {
+      // 非流式 spec 通常 1~3 秒：先显示"思考中"占位，完成后关闭（首段到达即清）
+      this.questionCard.setThinking(true);
+      try {
+        const spec = await director.specOf(text);
+        if (seq !== this.aiTurnSeq) return; // 过期响应丢弃
+        if (this.aiAbort === controller) this.aiAbort = undefined;
+        if (!this._openMode()) return;
+        if (!this.creatureEntity) return;
+        this.questionCard.setThinking(false);
+        const entity = this._spawnAiItem(spec);
+        if (!entity) {
+          this.hud.render(t('quiz.aiSpecError'));
+          return;
+        }
+        this.roundPicker.trackItem(entity.id);
+        this._requestOpenJudge(specZh(spec), `${specZh(spec)}（${spec.en}）`, creature);
+      } catch (err) {
+        if (seq !== this.aiTurnSeq) return;
+        if (this.aiAbort === controller) this.aiAbort = undefined;
+        this.questionCard.setThinking(false);
+        log.warn('quiz open spec fallback', { err: err instanceof Error ? err.message : String(err) });
+        this.hud.render(t('quiz.aiSpecError'));
+      }
+    })();
+  }
+
+  /** 合成 AI 物品为临时词条并生成（renderer=ai-gen，矢量部件指令绘制） */
+  private _spawnAiItem(spec: AiItemSpec): GameEntity | undefined {
+    if (!this.creatureEntity) return undefined;
+    const entry: DictEntry = {
+      id: `ai:${hashString(spec.zh + spec.en + spec.color)}`,
+      zh: { name: spec.zh },
+      en: { name: spec.en },
+      category: 'object',
+      size: { width: spec.w, height: spec.h },
+      appearance: {
+        renderer: 'ai-gen',
+        params: { color: spec.color, shape: spec.shape, w: spec.w, h: spec.h, parts: spec.parts },
+      },
+      physics: { shape: 'box', density: 0.001, friction: 0.4, restitution: 0.1 },
+      tags: { material: new Set(), temperature: 'normal', state: new Set(), behavior: new Set(), flags: new Set() },
+      behaviors: [],
+    };
+    const spawnX = this.creatureEntity.bodyPositionX + (this.spawnRng() * 2 - 1) * SPAWN_RANDOM_RANGE;
+    const spawnY = this.creatureEntity.bodyPositionY + SPAWN_OFFSET_Y;
+    const r = this.spawner.spawnEntry(entry, undefined, spawnX, spawnY);
+    if (!r.entity) return undefined;
+    const spawnScreen = this.camera.worldToScreen(spawnX, spawnY);
+    this.spawnFx.playSpawn(r.entity, spawnScreen.x, spawnScreen.y);
+    return r.entity;
+  }
+
+  /**
+   * AI 开放判定：对玩家召唤的物品给出 correct/wrong 结论与角色回应。
+   * correct：答对 + 祝贺（复用 _proceedAfterCorrect 兜底切题）；wrong：答错 + 二次引导上屏，可重试。
+   */
+  private _requestOpenJudge(name: string, desc: string, creature: DictEntry | undefined): void {
+    if (!creature) return;
+    const seq = ++this.aiTurnSeq;
+    this.aiAbort?.abort();
+    const controller = new AbortController();
+    this.aiAbort = controller;
+    const director = this.aiDirector;
+    if (!director) return;
+    void (async () => {
+      try {
+        const result = await director.judge({
+          creature,
+          need: this.currentOpenNeed ?? '',
+          itemName: name,
+          itemDesc: desc,
+        });
+        if (seq !== this.aiTurnSeq) return; // 过期响应丢弃
+        if (this.aiAbort === controller) this.aiAbort = undefined;
+        if (!this._openMode()) return;
+        if (result.verdict === 'correct') {
+          this.roundPicker.recordCorrect();
+          const score = this.roundPicker.currentScore;
+          this._updateHighScore(score);
+          this.hud.render(t('quiz.correct'));
+          this.questionCard.setState('correct');
+          this.topBar.render(this.roundPicker.currentRound, score, this.roundPicker.currentStreak);
+          sfx.play('questComplete');
+          this._playCreatureHappy();
+          // 兜底切题 timer + AI 祝贺（与对话引导 correct 同语义）
+          this.aiCorrectTimer = window.setTimeout(() => {
+            this.aiCorrectTimer = undefined;
+            this._nextQuestion();
+          }, AI_WAIT_MS);
+          this._proceedAfterCorrect(result.reply);
+        } else {
+          this.roundPicker.recordWrong();
+          this.questionCard.setState('wrong');
+          this.hud.render(t('quiz.wrong'));
+          this.topBar.render(this.roundPicker.currentRound, this.roundPicker.currentScore, this.roundPicker.currentStreak);
+          sfx.play('error');
+          // 二次引导上屏（不剧透的需求方向提示），当前题保留可重试
+          if (result.reply) {
+            this._renderQuestionCard(result.reply, t('quiz.hint'));
+          }
+        }
+      } catch (err) {
+        if (seq !== this.aiTurnSeq) return;
+        if (this.aiAbort === controller) this.aiAbort = undefined;
+        log.warn('quiz open judge fallback', { err: err instanceof Error ? err.message : String(err) });
+        this.hud.render(t('quiz.aiError'));
+      }
+    })();
+  }
+
+  /** 生成开放需求：AI 扮演生物描述需求（流式上屏），完成后记录 currentOpenNeed 供判定 */
+  private _requestOpenQuestion(creature: DictEntry): void {
+    const seq = ++this.aiTurnSeq;
+    this.aiAbort?.abort();
+    const controller = new AbortController();
+    this.aiAbort = controller;
+    const director = this.aiDirector;
+    if (!director) return;
+    let started = false;
+
+    const onDelta = (delta: string): void => {
+      if (seq !== this.aiTurnSeq) return;
+      if (!started) {
+        started = true;
+        // 首段到达：清掉"思考中"占位，转为空白题面承接流式文本
+        this.questionCard.setThinking(false);
+        this._renderQuestionCard('', t('quiz.hint'));
+      }
+      this.questionCard.appendText(delta);
+      this._applyViewport();
+    };
+
+    void (async () => {
+      try {
+        const text = await director.openQuestion(
+          { creature, previousNeeds: this.recentOpenNeeds, tier: this.tier },
+          onDelta,
+        );
+        if (seq !== this.aiTurnSeq) return; // 过期响应丢弃
+        if (this.aiAbort === controller) this.aiAbort = undefined;
+        if (!this._openMode()) return;
+        this.currentOpenNeed = text;
+        this.recentOpenNeeds.push(text);
+        if (this.recentOpenNeeds.length > MAX_RECENT_OPEN_NEEDS) {
+          this.recentOpenNeeds.shift();
+        }
+        this._renderQuestionCard(text, t('quiz.hint'));
+      } catch (err) {
+        if (seq !== this.aiTurnSeq) return;
+        if (this.aiAbort === controller) this.aiAbort = undefined;
+        log.warn('quiz open question fallback', { err: err instanceof Error ? err.message : String(err) });
+        // 开放模式无题库题面可回退：保持"思考中"占位并提示换题，避免卡在白屏
+        this.hud.render(t('quiz.aiError'));
+      }
+    })();
+  }
+
   /** AI 失败降级：静态题面 + toast；correct 失败只补 toast（切题由兜底 timer 保证） */
   private _aiFallback(kind: 'opening' | 'correct' | 'wrong', q: Question): void {
     const hint = q.hint ? L(q.hint) : t('quiz.hint');
@@ -585,6 +850,23 @@ export class QuizScene extends Phaser.Scene {
     }
     this.aiDirector = undefined;
     this._invalidateAi();
+    // 回退当前题静态题面（若当前有题）
+    const q = this.currentQuestion;
+    if (q) {
+      this._renderQuestionCard(L(q.prompt), q.hint ? L(q.hint) : t('quiz.hint'));
+    }
+  }
+
+  /** AI 生成物品开关切换：持久化设置；关闭时回退当前题静态题面（与 _onAiToggle 关闭分支同语义） */
+  private _onAiGenerateToggle(next: boolean): void {
+    saveSettings({ ...loadSettings(), aiGenerate: next });
+    this.aiGenerateEnabled = next;
+    this._invalidateAi();
+    if (next) {
+      // 开放模式题目由 AI 现场生成，直接重出当前题
+      this._nextQuestion();
+      return;
+    }
     // 回退当前题静态题面（若当前有题）
     const q = this.currentQuestion;
     if (q) {

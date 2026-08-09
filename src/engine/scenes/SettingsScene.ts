@@ -934,6 +934,28 @@ export class SettingsScene extends Phaser.Scene {
     toggleRow.appendChild(toggleLabel);
     wrap.appendChild(toggleRow);
 
+    // 使用 AI 生成物品开关（与 AI 对话引导独立）
+    const aiGenToggle = this._toggle(s.aiGenerate, (next) => {
+      this._persist({ aiGenerate: next });
+      sfx.play('ui');
+    });
+    aiGenToggle.ariaLabel = t('settings.aiGenerate');
+    const aiGenLabel = document.createElement('div');
+    aiGenLabel.className = 'set-label';
+    aiGenLabel.style.flex = '1';
+    aiGenLabel.textContent = t('settings.aiGenerate');
+    const aiGenRow = document.createElement('div');
+    aiGenRow.className = 'set-row';
+    aiGenRow.appendChild(aiGenToggle);
+    aiGenRow.appendChild(aiGenLabel);
+    wrap.appendChild(aiGenRow);
+
+    // 开关行说明（AI 支持卡头部已给总说明，此处补充生成物品子能力的行为）
+    const aiGenHint = document.createElement('div');
+    aiGenHint.className = 'set-hint';
+    aiGenHint.textContent = t('settings.aiGenerateDesc');
+    wrap.appendChild(aiGenHint);
+
     // 三个输入框：Base URL / API Key / Model
     const baseUrlInput = this._aiInput('aiBaseUrl', 'text', s.aiBaseUrl, t('settings.aiBaseUrlPh'));
     baseUrlInput.setAttribute('aria-label', t('settings.aiBaseUrl'));

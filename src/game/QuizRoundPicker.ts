@@ -14,6 +14,7 @@ import type { Question, DifficultyTier, DifficultyStandard } from '@/core/types/
 import { questionsByDifficulty } from '@/core/data/questions/bank';
 import { isBasicQuestion } from '@/core/data/questions/a1-vocabulary';
 import { allEntries } from '@/core/data/dictionary/Dictionary';
+import { getWordMeta } from '@/core/data/questions/word-metadata';
 import type { DictEntry } from '@/core/types/dictionary';
 import { hashString, mulberry32, shuffle } from '@/util/rng';
 import { log } from '@/util/log';
@@ -31,6 +32,16 @@ export interface RoundState {
   round: number;
   /** 当前题目 */
   question: Question;
+  /** 当前提问生物词条 */
+  creature: DictEntry;
+  /** 当前会话累计答对题数 */
+  score: number;
+}
+
+/** AI 生成物品模式的状态：无题目，题目由 AI 现场生成 */
+export interface OpenRoundState {
+  /** 当前题序号（从 1 起） */
+  round: number;
   /** 当前提问生物词条 */
   creature: DictEntry;
   /** 当前会话累计答对题数 */
@@ -107,9 +118,42 @@ export class QuizRoundPicker {
       this.cursor = 0;
     }
     const question = this.pool[this.cursor++];
-    const creature = this.creatures[Math.floor(this.rng() * this.creatures.length)] ?? this.creatures[0];
+    const creature = this._pickCreature();
     this.round++;
     return { round: this.round, question, creature, score: this.score };
+  }
+
+  /** AI 生成物品模式：不消费题池，只推进回合并随机选提问生物（题目由 AI 现场生成） */
+  nextOpen(): OpenRoundState {
+    const creature = this._pickCreature();
+    this.round++;
+    return { round: this.round, creature, score: this.score };
+  }
+
+  /**
+   * 按当前难度档选取提问生物：筛选出词条难度不高于所选档位的 creature 词条后随机抽取。
+   * 保证 AI 扮演生物的英文名（如 dragon）不超出玩家所选难度档的词汇水平。
+   */
+  private _pickCreature(): DictEntry {
+    const opts = this.creatures.filter((c) => this._tierOf(c.id) <= this.tier);
+    const pool = opts.length > 0 ? opts : this.creatures;
+    return pool[Math.floor(this.rng() * pool.length)] ?? this.creatures[0];
+  }
+
+  /**
+   * 为当前难度档随机抽取一个答案词条（AI 开放模式物品难度与玩家所选档位一致）。
+   * 词条难度取元数据对应档位（cefr/freq），不回退到全词库（避免引入超档词）。
+   */
+  pickAnswer(): DictEntry | undefined {
+    const opts = allEntries().filter((e) => this._tierOf(e.id) <= this.tier);
+    if (opts.length === 0) return undefined;
+    return opts[Math.floor(this.rng() * opts.length)];
+  }
+
+  /** 词条在所选难度标准下的档位（未标注回退最高档 3） */
+  private _tierOf(id: string): number {
+    const meta = getWordMeta(id);
+    return this.standard === 'cefr' ? meta.cefr : meta.freq;
   }
 
   /** 记录一次答对，积分与连胜同时 +1 */

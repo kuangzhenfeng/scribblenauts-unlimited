@@ -34,6 +34,8 @@ export interface SettingsData {
   quizHighScore: number;
   /** AI 对话引导开关（简易问答模式，默认关闭） */
   aiEnabled: boolean;
+  /** 使用 AI 生成物品开关：开启后简易问答题目由 AI 动态生成、判定开放、非内置物品由 AI 生成（默认关闭） */
+  aiGenerate: boolean;
   /** OpenAI 兼容 API Base URL */
   aiBaseUrl: string;
   /** API Key（仅保存在本机浏览器） */
@@ -58,6 +60,7 @@ const DEFAULTS: SettingsData = {
   filterBasicQuestions: true,
   quizHighScore: 0,
   aiEnabled: false,
+  aiGenerate: false,
   aiBaseUrl: '',
   aiApiKey: '',
   aiModel: '',
@@ -81,6 +84,7 @@ export function loadSettings(): SettingsData {
       filterBasicQuestions: normalizeBoolean(parsed.filterBasicQuestions, DEFAULTS.filterBasicQuestions),
       quizHighScore: normalizeHighScore(parsed.quizHighScore),
       aiEnabled: normalizeBoolean(parsed.aiEnabled, DEFAULTS.aiEnabled),
+      aiGenerate: normalizeBoolean(parsed.aiGenerate, DEFAULTS.aiGenerate),
       aiBaseUrl: normalizeString(parsed.aiBaseUrl, DEFAULTS.aiBaseUrl),
       aiApiKey: normalizeString(parsed.aiApiKey, DEFAULTS.aiApiKey),
       aiModel: normalizeString(parsed.aiModel, DEFAULTS.aiModel),

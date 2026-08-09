@@ -113,6 +113,8 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     'settings.ai': 'AI 支持',
     'settings.aiDesc': '接入 OpenAI 兼容接口，让提问生物用对话引导你召唤答案',
     'settings.aiEnabled': '启用 AI 对话',
+    'settings.aiGenerate': '使用 AI 生成物品',
+    'settings.aiGenerateDesc': '输入任意文字，非内置物品由 AI 生成并开放判定',
     'settings.aiBaseUrl': 'Base URL',
     'settings.aiBaseUrlPh': '如 https://api.openai.com/v1',
     'settings.aiApiKey': 'API Key',
@@ -304,6 +306,8 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     'quiz.aiDisabledHint': '请在设置页配置 AI 后使用',
     'quiz.aiThinking': '思考中…',
     'quiz.aiError': 'AI 暂时走神了，先按老办法找题面',
+    'quiz.aiGenerate': 'AI 生成物品',
+    'quiz.aiSpecError': 'AI 弄不出这个物件，换个说法试试',
   },
 
   en: {
@@ -408,6 +412,8 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     'settings.ai': 'AI Assistant',
     'settings.aiDesc': 'Connect an OpenAI-compatible API so creatures converse to guide your answers',
     'settings.aiEnabled': 'Enable AI dialogue',
+    'settings.aiGenerate': 'AI-generate items',
+    'settings.aiGenerateDesc': 'Type any word; non-built-in items are AI-made, open verdict',
     'settings.aiBaseUrl': 'Base URL',
     'settings.aiBaseUrlPh': 'e.g. https://api.openai.com/v1',
     'settings.aiThinking': 'Enable thinking',
@@ -599,5 +605,7 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     'quiz.aiDisabledHint': 'Configure AI in Settings first',
     'quiz.aiThinking': 'Thinking…',
     'quiz.aiError': 'AI is busy right now — use the prompt for now',
+    'quiz.aiGenerate': 'AI items',
+    'quiz.aiSpecError': "AI can't make that — rephrase it",
   },
 };

@@ -38,6 +38,7 @@ export interface QuizTopBarCallbacks {
   onSeedReset: () => void;
   onFilterBasicChange: (next: boolean) => void;
   onAiToggle: (next: boolean) => void;
+  onAiGenerateToggle: (next: boolean) => void;
 }
 
 const TIER_I18N_KEY: Record<DifficultyTier, 'quiz.tierBasic' | 'quiz.tierIntermediate' | 'quiz.tierMaster'> = {
@@ -63,6 +64,7 @@ export class QuizTopBar {
   private language: Lang;
   private filterBasic: boolean;
   private aiEnabled: boolean;
+  private aiGenerate: boolean;
   private readonly outsideListener: (event: PointerEvent) => void;
   private readonly keyListener: (event: KeyboardEvent) => void;
 
@@ -72,6 +74,7 @@ export class QuizTopBar {
     this.language = getLang();
     this.filterBasic = loadSettings().filterBasicQuestions;
     this.aiEnabled = loadSettings().aiEnabled;
+    this.aiGenerate = loadSettings().aiGenerate;
     this.cb = cb;
     QuizTopBar.injectStyle();
 
@@ -322,6 +325,22 @@ export class QuizTopBar {
     }, t('quiz.aiEnabled'));
     aiRow.appendChild(aiToggle);
     popover.appendChild(aiRow);
+
+    popover.appendChild(this._groupLabel(t('quiz.aiGenerate')));
+    const aiGenRow = document.createElement('div');
+    aiGenRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:8px';
+    const aiGenLabel = document.createElement('span');
+    aiGenLabel.style.cssText = `flex:1;font-size:12px;font-weight:700;color:${QUIZ_INK_SOFT}`;
+    aiGenLabel.textContent = this.aiGenerate ? t('quiz.aiOn') : t('quiz.aiOff');
+    aiGenRow.appendChild(aiGenLabel);
+    const aiGenToggle = this._buildToggle(this.aiGenerate, (next) => {
+      this.aiGenerate = next;
+      aiGenLabel.textContent = next ? t('quiz.aiOn') : t('quiz.aiOff');
+      sfx.play('ui');
+      this.cb.onAiGenerateToggle(next);
+    }, t('quiz.aiGenerate'));
+    aiGenRow.appendChild(aiGenToggle);
+    popover.appendChild(aiGenRow);
 
     popover.appendChild(this._groupLabel(t('quiz.standard')));
     const standardGroup = this._buttonGroup();
