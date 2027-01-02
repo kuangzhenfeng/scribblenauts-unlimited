@@ -33,7 +33,9 @@ import {
   ICON_UNLOCK,
 } from '@/ui/icons';
 import { confirmDialog } from '@/ui/ConfirmDialog';
-import { t, getLang, type Lang } from '@/core/i18n/I18n';
+import { t, getLang } from '@/core/i18n/I18n';
+import { levelTitle } from '@/ui/levelTitle';
+import { Theatre } from '@/engine/theatre/Theatre';
 
 const LEVEL_SELECT_STYLE_ID = 'level-select-ui-style';
 
@@ -46,62 +48,8 @@ const THEME_META: Record<string, { color: string; icon: string; zh: string; en: 
   volcano: { color: '#6b1a0a', icon: ICON_FLAME, zh: '火山熔炉', en: 'Volcano Forge' },
 };
 
-/** 关卡双语标题（按 id 映射，未命中时回退主题名） */
-const LEVEL_TITLE: Record<string, { zh: string; en: string }> = {
-  'overworld-meadow': { zh: '丛林草地', en: 'Jungle Meadow' },
-  'stage-cave': { zh: '洞穴探险', en: 'Cave Adventure' },
-  'stage-snow': { zh: '雪原秘境', en: 'Snow Realm' },
-  'stage-desert': { zh: '沙漠迷城', en: 'Desert Maze' },
-  'stage-volcano': { zh: '火山熔炉', en: 'Volcano Forge' },
-  'stage-storybook': { zh: '故事书堡', en: 'Storybook Keep' },
-  'stage-clockwork': { zh: '齿轮站', en: 'Clockwork Station' },
-  'stage-palindromeda': { zh: '回文星窟', en: 'Palindromeda' },
-  'stage-syntax-station': { zh: '句法站', en: 'Syntax Station' },
-  'stage-verdant-grove': { zh: '翡翠林地', en: 'Verdant Grove' },
-  'stage-moonlit-cavern': { zh: '月影洞窟', en: 'Moonlit Cavern' },
-  'stage-frost-fair': { zh: '极光集市', en: 'Frost Fair' },
-  'stage-sand-scriptorium': { zh: '沙海书院', en: 'Sand Scriptorium' },
-  'stage-ember-foundry': { zh: '余烬铸造厂', en: 'Ember Foundry' },
-  'stage-river-market': { zh: '河畔集市', en: 'River Market' },
-  'stage-sky-observatory': { zh: '云端观测站', en: 'Sky Observatory' },
-  'stage-ruined-garden': { zh: '荒园遗迹', en: 'Ruined Garden' },
-  'stage-crystal-archive': { zh: '水晶档案馆', en: 'Crystal Archive' },
-  'stage-aurora-camp': { zh: '极光营地', en: 'Aurora Camp' },
-  'stage-dune-caravan': { zh: '沙丘商队', en: 'Dune Caravan' },
-  'stage-lava-laboratory': { zh: '熔岩实验室', en: 'Lava Laboratory' },
-  'stage-wildwood-theater': { zh: '野林剧场', en: 'Wildwood Theater' },
-  'stage-final-workshop': { zh: '终极工坊', en: 'Final Workshop' },
-  'stage-comma-canopy': { zh: '逗号树冠', en: 'Comma Canopy' },
-  'stage-question-cavern': { zh: '问号洞窟', en: 'Question Cavern' },
-  'stage-exclaim-snowfield': { zh: '惊叹雪原', en: 'Exclaim Snowfield' },
-  'stage-colon-dunes': { zh: '冒号沙丘', en: 'Colon Dunes' },
-  'stage-semicolon-volcano': { zh: '分号火山', en: 'Semicolon Volcano' },
-  'stage-ellipsis-meadow': { zh: '省略号草甸', en: 'Ellipsis Meadow' },
-  'stage-bracket-cave': { zh: '括号洞室', en: 'Bracket Cave' },
-  'stage-quote-snow': { zh: '引号雪谷', en: 'Quote Snow Valley' },
-  'stage-dash-desert': { zh: '破折号荒漠', en: 'Dash Desert' },
-  'stage-slash-volcano': { zh: '斜杠熔流', en: 'Slash Lavaflow' },
-  'stage-parenthesis-grove': { zh: '圆括号林地', en: 'Parenthesis Grove' },
-  'stage-asterisk-archive': { zh: '星号档案洞', en: 'Asterisk Archive' },
-  'stage-plus-snowfield': { zh: '加号冰原', en: 'Plus Icefield' },
-  'stage-equals-desert': { zh: '等号沙海', en: 'Equals Sands' },
-  'stage-hashtag-foundry': { zh: '井号铸场', en: 'Hashtag Foundry' },
-  'stage-arrow-meadow': { zh: '箭头草原', en: 'Arrow Meadow' },
-  'stage-ampersand-cavern': { zh: '与号深窟', en: 'Ampersand Cavern' },
-  'stage-final-mark': { zh: '终止符之门', en: 'Final Mark Gate' },
-};
-
-/** 按当前语言取关卡标题，未命中 id 回退主题名 */
-function levelTitleOf(levelId: string, theme: string): string {
-  const entry = LEVEL_TITLE[levelId];
-  const lang: Lang = getLang();
-  if (entry) return entry[lang];
-  const meta = THEME_META[theme];
-  if (meta) return meta[lang];
-  return levelId;
-}
-
 export class LevelSelectScene extends Phaser.Scene {
+  private theatre?: Theatre;
   private overlay!: HTMLDivElement;
   private route!: HTMLOListElement;
   private progressSummary!: HTMLDivElement;
@@ -205,6 +153,10 @@ export class LevelSelectScene extends Phaser.Scene {
 
     this.overlay.appendChild(shell);
     document.body.appendChild(this.overlay);
+    const overlay = this.overlay;
+    const theatre = await Theatre.open(this, false);
+    if (!overlay.isConnected) return;
+    this.theatre = theatre;
     await this.renderCards();
   }
 
@@ -221,7 +173,7 @@ export class LevelSelectScene extends Phaser.Scene {
         overflow-y:auto;
         -webkit-overflow-scrolling:touch;
         background-color:#d9cfab;
-        background-image:linear-gradient(rgba(246,239,208,.84),rgba(232,218,169,.9)),url('assets/backgrounds/bg-far-jungle.png');
+        background-image:radial-gradient(ellipse at top,#fff5da,#dfc68d);
         background-position:center;
         background-size:cover;
         background-attachment:fixed;
@@ -369,6 +321,8 @@ export class LevelSelectScene extends Phaser.Scene {
         border-radius:10px;
         box-shadow:3px 3px 0 rgba(106,61,8,.2);
       }
+      .level-entry:has(.level-landmark) {position:relative; padding-left:142px;}
+      .level-landmark {position:absolute;left:12px;top:50%;width:110px;transform:translateY(-50%);filter:drop-shadow(0 6px 3px #94633742);}
       .level-route-item[data-current="true"] .level-entry { background:#fff8e8; border-color:#6a3d08; box-shadow:5px 5px 0 var(--level-color); }
       .level-entry:disabled { cursor:not-allowed; filter:saturate(.58); opacity:.68; }
       .level-entry-top,
@@ -448,6 +402,8 @@ export class LevelSelectScene extends Phaser.Scene {
         .level-node svg { width:17px; height:17px; }
         .level-entry-frame { grid-template-columns:minmax(0,1fr) 46px; gap:8px; padding-bottom:13px; }
         .level-entry { min-height:0; padding:14px 13px; gap:10px; }
+        .level-entry:has(.level-landmark) {padding-left:13px;}
+        .level-landmark {left:auto;right:10px;top:6px;width:60px;transform:none;}
         .level-entry-top { align-items:flex-start; flex-direction:column; gap:5px; }
         .level-entry-body { align-items:stretch; flex-direction:column; gap:11px; }
         .level-entry-title { font-size:20px; }
@@ -488,7 +444,7 @@ export class LevelSelectScene extends Phaser.Scene {
     levels.forEach((lvl, idx) => {
       const levelState = state[idx];
       const meta = THEME_META[lvl.theme] ?? THEME_META.jungle;
-      const cardTitle = levelTitleOf(lvl.id, lvl.theme);
+      const cardTitle = levelTitle(lvl.id);
       const nextUnlocked = state[idx + 1]?.isUnlocked ?? false;
       const isCurrent = currentIndex >= 0
         ? idx === currentIndex
@@ -525,6 +481,12 @@ export class LevelSelectScene extends Phaser.Scene {
       const entry = document.createElement('button');
       entry.type = 'button';
       entry.className = 'level-entry';
+      const view = this.theatre?.portrait(this.theatre.landmark(lvl));
+      if (view) {
+        view.className = 'level-landmark';
+        view.setAttribute('aria-hidden','true');
+        entry.append(view);
+      }
       entry.disabled = !levelState.isUnlocked;
       entry.setAttribute('aria-label', `${cardTitle} · ${levelState.isUnlocked ? t('levelSelect.enter') : t('levelSelect.locked')}`);
       entry.addEventListener('click', (event) => {
@@ -709,6 +671,7 @@ export class LevelSelectScene extends Phaser.Scene {
   }
 
   shutdown(): void {
+    this.theatre = undefined;
     this.overlay?.remove();
   }
 }

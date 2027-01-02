@@ -5,7 +5,7 @@
  */
 
 import { ObjectEditor } from '@/game/ObjectEditor';
-import { getCustomDef, getEntry } from '@/core/data/dictionary/Dictionary';
+import { getCustomDef, getEntry, lookupByCn, lookupByEn } from '@/core/data/dictionary/Dictionary';
 import { log } from '@/util/log';
 import { t, entryName, getLang } from '@/core/i18n/I18n';
 import { ICON_CLOSE } from './icons';
@@ -31,7 +31,11 @@ export class ObjectEditorUi {
   private readonly status: HTMLDivElement;
   private editingId?: string;
 
-  constructor(private readonly editor: ObjectEditor) {
+  private readonly preview = document.createElement('div');
+  private angle = 0.36;
+
+  constructor(private readonly editor: ObjectEditor,
+    private readonly portrait?: (id: string, angle: number, tint?: string) => HTMLCanvasElement | undefined) {
     this.el = document.createElement('div');
     this.el.id = 'object-editor';
     this.el.setAttribute('role', 'dialog');
@@ -70,7 +74,7 @@ export class ObjectEditorUi {
     close.innerHTML = ICON_CLOSE;
     close.style.cssText = `width:44px;height:44px;padding:10px;border:1px solid rgba(43,43,43,0.24);border-radius:8px;background:${PAPER_BG};color:${INK};cursor:pointer;flex:none`;
     close.addEventListener('click', () => this.hide());
-    title.append(titleText, close);
+    title.append(titleText, this.preview, close);
 
     const hint = document.createElement('div');
     hint.className = 'editor-hint';
@@ -97,6 +101,17 @@ export class ObjectEditorUi {
     this.saveBtn.addEventListener('click', () => void this.save());
 
     this.el.appendChild(title);
+    if (this.portrait) {
+      this.preview.style.cssText = 'touch-action:none;cursor:grab';
+      this.preview.title = getLang()==='zh' ? '拖动旋转模型' : 'Drag to rotate';
+      this.preview.onpointerdown = event => this.preview.setPointerCapture(event.pointerId);
+      this.preview.onpointermove = event => {
+        if (!this.preview.hasPointerCapture(event.pointerId)) return;
+        this.angle += event.movementX * 0.034;
+        this.refreshPreview();
+      };
+      this.baseInput.oninput = this.colorInput.oninput = () => this.refreshPreview();
+    }
     this.el.appendChild(hint);
     this.el.appendChild(sectionTitle('实体组成'));
     this.el.appendChild(field('基础词条', this.baseInput));
@@ -122,7 +137,21 @@ export class ObjectEditorUi {
     else this.hide();
   }
 
+  private refreshPreview() {
+    if (!this.portrait) return;
+    const text = this.baseInput.value.trim();
+    const base = getEntry(text) ?? lookupByCn(text) ?? lookupByEn(text);
+    const color = this.colorInput.value.trim();
+    const canvas = base && this.portrait(base.id, this.angle, /^#[0-9a-f]{6}$/i.test(color) ? color : undefined);
+    this.preview.replaceChildren();
+    if (canvas) {
+      canvas.style.width = '78px';
+      this.preview.append(canvas);
+    }
+  }
+
   show(): void {
+    this.refreshPreview();
     this.el.style.display = 'flex';
     this.baseInput.focus();
   }
@@ -243,7 +272,7 @@ function panelStyle(): string {
     `font-family:${UI_FONT}`,
     'font-size:14px',
     TORN_EDGE,
-    'z-index:50',
+    'z-index:55',
     'display:flex',
     'flex-direction:column',
     'gap:12px',

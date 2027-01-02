@@ -1,33 +1,44 @@
 /**
- * 标题场景 —— 以完整 key art 承载品牌，纸片操作条承载入口。
+ * 标题场景 —— 立体书承载场景，纸片操作条承载入口。
  *
  * 设计要点：
  *  - DOM 浮层承载全部 UI（与 WorldScene 保持一致的 paperStyle 体系）
- *  - key art 保持为完整世界画布，不额外叠加大面积装饰层
+ *  - 首帧使用静态插画，立体书就绪后切换到实时绘制
  *  - 「开始探索」是唯一主操作，选择关卡/简易问答为次级入口
  *  - 所有入口支持键盘焦点、触控目标与 reduced-motion
  */
 
 import Phaser from 'phaser';
+import { Theatre } from '@/engine/theatre/Theatre';
+import { cover } from '@/engine/theatre/Cover';
+import { BookOpen, createElement } from 'lucide';
 import { INK, SAFE_BOTTOM, SAFE_RIGHT, SAFE_TOP, UI_FONT } from '@/ui/paperStyle';
 import { ICON_KEYBOARD, ICON_MAP, ICON_PENCIL, ICON_SETTINGS } from '@/ui/icons';
 import { music } from '@/audio/MusicDirector';
+import { sfx } from '@/audio/SoundEffects';
 import { getLang, t } from '@/core/i18n/I18n';
 
 const TITLE_STYLE_ID = 'title-ui-style';
 
 export class TitleScene extends Phaser.Scene {
+  private drawCover?: () => void;
   private keyArt?: Phaser.GameObjects.Image;
   private keyArtTexture = '';
   private overlay!: HTMLDivElement;
-  private actionRail!: HTMLDivElement;
   private windowResizeListener?: () => void;
   private started = false;
   private transitioning = false;
+  private startedAudio = false;
   private reducedMotion = false;
 
   constructor() {
     super({ key: 'TitleScene' });
+  }
+
+  preload(): void {
+    for (const key of ['title-key-art', 'title-key-art-portrait']) {
+      if (!this.textures.exists(key)) this.load.image(key, `assets/title/${key}.png`);
+    }
   }
 
   create(): void {
@@ -41,30 +52,39 @@ export class TitleScene extends Phaser.Scene {
     this.events.once('shutdown', this.shutdown, this);
 
     this._setKeyArtTexture(width, height);
-    this._buildDomOverlay(width, height);
+    this._buildDomOverlay();
+    if (this.startedAudio) music.start('title');
 
-    this.windowResizeListener = () => this._handleResize(window.innerWidth, window.innerHeight);
+    this.windowResizeListener = () => this._setKeyArtTexture(window.innerWidth, window.innerHeight);
     window.addEventListener('resize', this.windowResizeListener);
 
     // 保留原版“任意键开始”，但不让画布空白区域绕过标题页入口。
     this.input.keyboard?.on('keydown', this._handleKeyDown, this);
 
     this.cameras.main.setBackgroundColor('#5cb6d9');
+    void Theatre.open(this, false).then(theatre => {
+      if (!theatre) return;
+      this.drawCover = cover(theatre);
+      this.drawCover();
+      this.keyArt?.setVisible(false);
+    });
   }
 
-  private _buildDomOverlay(w: number, h: number): void {
+  update(): void { this.drawCover?.(); }
+
+  private _buildDomOverlay(): void {
     this._ensureStyle();
 
     this.overlay = document.createElement('div');
     this.overlay.id = 'title-overlay';
     this.overlay.setAttribute('aria-label', getLang() === 'zh' ? '涂鸦冒险家 无限' : 'Scribblenauts Unlimited');
 
-    this.actionRail = document.createElement('div');
-    this.actionRail.className = 'title-action-rail';
-    this._layoutActionRail(w, h);
+    const actionRail = document.createElement('div');
+    actionRail.className = 'title-action-rail';
 
     const brand = document.createElement('div');
     brand.className = 'title-brand';
+    brand.lang = getLang();
     const brandName = document.createElement('span');
     brandName.className = 'title-brand-name';
     brandName.textContent = getLang() === 'zh' ? '涂鸦冒险家' : 'Scribblenauts';
@@ -72,7 +92,7 @@ export class TitleScene extends Phaser.Scene {
     brandSub.className = 'title-brand-sub';
     brandSub.textContent = getLang() === 'zh' ? '无限' : 'Unlimited';
     brand.append(brandName, brandSub);
-    this.actionRail.appendChild(brand);
+    actionRail.appendChild(brand);
 
     const primary = this._makeButton('title-primary-action', ICON_PENCIL, t('title.start'));
     primary.setAttribute('aria-label', t('title.start'));
@@ -80,7 +100,7 @@ export class TitleScene extends Phaser.Scene {
       event.stopPropagation();
       this._startGame();
     });
-    this.actionRail.appendChild(primary);
+    actionRail.appendChild(primary);
 
     const secondaryActions = document.createElement('div');
     secondaryActions.className = 'title-secondary-actions';
@@ -89,7 +109,6 @@ export class TitleScene extends Phaser.Scene {
     select.setAttribute('aria-label', t('title.select'));
     select.addEventListener('click', (event) => {
       event.stopPropagation();
-      music.start('title');
       this._transitionTo('LevelSelectScene');
     });
 
@@ -97,13 +116,16 @@ export class TitleScene extends Phaser.Scene {
     quiz.setAttribute('aria-label', t('quiz.start'));
     quiz.addEventListener('click', (event) => {
       event.stopPropagation();
-      music.start('title');
       this._transitionTo('QuizScene');
     });
 
-    secondaryActions.append(select, quiz);
-    this.actionRail.appendChild(secondaryActions);
-    this.overlay.appendChild(this.actionRail);
+    const garden = this._makeButton('title-secondary-action', createElement(BookOpen).outerHTML,
+      getLang() === 'zh' ? '创造与自动化经营' : 'Create & Automate');
+    garden.style.gridColumn = '1 / -1';
+    garden.addEventListener('click', () => this._transitionTo('GardenScene'));
+    secondaryActions.append(garden, select, quiz);
+    actionRail.appendChild(secondaryActions);
+    this.overlay.appendChild(actionRail);
 
     const settings = document.createElement('button');
     settings.type = 'button';
@@ -113,7 +135,6 @@ export class TitleScene extends Phaser.Scene {
     settings.innerHTML = ICON_SETTINGS;
     settings.addEventListener('click', (event) => {
       event.stopPropagation();
-      music.start('title');
       this._transitionTo('SettingsScene');
     });
     this.overlay.appendChild(settings);
@@ -152,34 +173,36 @@ export class TitleScene extends Phaser.Scene {
       .title-action-rail {
         position:absolute;
         left:clamp(24px,6vw,92px);
-        bottom:max(28px,6vh);
-        width:min(430px,calc(100vw - 48px));
+        bottom:clamp(34px,20vh,220px);
+        width:min(370px,34vw);
         padding:18px 18px 16px;
         display:flex;
         flex-direction:column;
         gap:14px;
         pointer-events:auto;
-        background:rgba(247,241,227,.95);
-        border:2px solid ${INK};
-        border-radius:12px;
-        box-shadow:0 5px 0 rgba(43,43,43,.72);
-        transform:rotate(-.6deg);
+        filter:drop-shadow(0 8px 12px #0a2a3940);
       }
       .title-brand {
         display:flex;
         align-items:baseline;
         gap:10px;
-        padding:0 2px 2px;
+        padding:0 0 18px;
+        color:#fff3cf;
+        -webkit-text-stroke:0.075em #633d35;
+        paint-order:stroke fill;
+        text-shadow:0 3px #a95c24,0 5px #693938,0 8px 12px #102e4080;
       }
       .title-brand-name {
-        font-size:26px;
+        font-size:clamp(27px,4.2vw,51px);
+        white-space:nowrap;
         line-height:1;
         font-weight:950;
         letter-spacing:.04em;
       }
       .title-brand-sub {
-        color:#48657a;
-        font-size:15px;
+        white-space:nowrap;
+        color:#ffd05e;
+        font-size:clamp(15px,1.63vw,27px);
         font-weight:900;
         letter-spacing:.08em;
       }
@@ -189,6 +212,11 @@ export class TitleScene extends Phaser.Scene {
         appearance:none;
         -webkit-tap-highlight-color:transparent;
         font:inherit;
+        color:#173e40;
+        border:1px solid #ffe6a2;
+        border-radius:14px;
+        background:#fff6dc;
+        box-shadow:0 4px #d5a568,0 7px 0 #123a444d;
         cursor:pointer;
         transition:transform .16s ease,filter .16s ease,background-color .16s ease,box-shadow .16s ease;
       }
@@ -200,17 +228,15 @@ export class TitleScene extends Phaser.Scene {
         gap:10px;
         min-height:52px;
         padding:10px 16px;
-        border-radius:9px;
-        font-size:18px;
         font-weight:900;
         letter-spacing:.04em;
       }
       .title-primary-action {
         width:100%;
-        color:#2b2b2b;
-        background:#f2bd2f;
-        border:2px solid #2b2b2b;
-        box-shadow:0 4px 0 #8d4e0c;
+        min-height:64px;
+        font-size:22px;
+        background:linear-gradient(#ffdf72,#ffb73d);
+        box-shadow:0 5px #bd692d,0 8px 0 #123a444d;
       }
       .title-secondary-actions {
         display:grid;
@@ -218,10 +244,9 @@ export class TitleScene extends Phaser.Scene {
         gap:10px;
       }
       .title-secondary-action {
-        color:#274e68;
-        background:rgba(255,255,255,.28);
-        border:2px solid #52718a;
-        box-shadow:0 3px 0 rgba(39,78,104,.38);
+        padding-inline:6px;
+        gap:6px;
+        font-size:clamp(13px,1.42vw,17px);
       }
       .title-button-icon {
         display:grid;
@@ -240,11 +265,6 @@ export class TitleScene extends Phaser.Scene {
         place-items:center;
         padding:10px;
         pointer-events:auto;
-        color:${INK};
-        background:rgba(247,241,227,.93);
-        border:2px solid ${INK};
-        border-radius:9px;
-        box-shadow:0 3px 0 rgba(43,43,43,.62);
       }
       .title-primary-action:hover,
       .title-secondary-action:hover,
@@ -268,7 +288,9 @@ export class TitleScene extends Phaser.Scene {
       @keyframes title-ui-leave {
         to { opacity:0; transform:scale(1.015); }
       }
-      @media (max-width:720px) {
+      .title-brand:lang(en) .title-brand-name {font-size:clamp(22px,3.2vw,45px);letter-spacing:0;}
+      .title-brand:lang(en) { flex-wrap:wrap; }
+      @media (max-width:720px) and (orientation:portrait) {
         .title-action-rail {
           left:50%;
           bottom:${SAFE_BOTTOM};
@@ -276,10 +298,17 @@ export class TitleScene extends Phaser.Scene {
           padding:15px 14px 14px;
           transform:translateX(-50%) rotate(-.4deg);
         }
-        .title-brand-name { font-size:22px; }
+        .title-brand { justify-content:center; padding:0 0 8px; }
+        .title-brand-name { font-size:clamp(24px,8.4vw,36px); }
         .title-brand-sub { font-size:13px; }
         .title-primary-action { min-height:54px; font-size:18px; }
         .title-secondary-action { min-height:48px; padding-inline:10px; font-size:15px; }
+      }
+      @media (max-height:410px), (max-width:720px) and (orientation:landscape) {
+        .title-action-rail { gap:8px; padding:10px; bottom:12px; left:2vw; width:max(32vw,220px); transform:none; }
+        .title-brand { display:none; }
+        .title-primary-action, .title-secondary-action { min-height:40px; padding:6px; }
+        .title-secondary-action { gap:4px; padding-inline:3px; }
       }
       @media (prefers-reduced-motion:reduce) {
         .title-primary-action,
@@ -316,16 +345,6 @@ export class TitleScene extends Phaser.Scene {
     this._fitKeyArt(w, h);
   }
 
-  private _layoutActionRail(w: number, h: number): void {
-    if (!this.actionRail) return;
-    this.actionRail.classList.toggle('is-portrait', h > w);
-  }
-
-  private _handleResize(width: number, height: number): void {
-    this._setKeyArtTexture(width, height);
-    this._layoutActionRail(width, height);
-  }
-
   private _handleKeyDown(event: KeyboardEvent): void {
     if (event.key === 'Tab') return;
     const target = event.target;
@@ -333,14 +352,15 @@ export class TitleScene extends Phaser.Scene {
     this._startGame();
   }
 
-  private _transitionTo(sceneKey: string, beforeStart?: () => void): void {
+  private _transitionTo(sceneKey: string): void {
     if (this.transitioning) return;
     this.transitioning = true;
+    this.startedAudio = true;
+    sfx.play('page');
     const duration = this.reducedMotion ? 0 : 360;
     this.overlay?.classList.add('is-leaving');
     this.cameras.main.fadeOut(duration, 0, 0, 0);
     window.setTimeout(() => {
-      beforeStart?.();
       this.overlay?.remove();
       this.scene.start(sceneKey);
       // Phaser 4 在异步计时器回调中不会自动处理场景切换队列，
@@ -352,11 +372,11 @@ export class TitleScene extends Phaser.Scene {
   private _startGame(): void {
     if (this.started || this.transitioning) return;
     this.started = true;
-    music.start('title');
-    this._transitionTo('WorldScene', () => music.setMood('meadow'));
+    this._transitionTo('WorldScene');
   }
 
   shutdown(): void {
+    this.drawCover = undefined;
     if (this.windowResizeListener) {
       window.removeEventListener('resize', this.windowResizeListener);
       this.windowResizeListener = undefined;
@@ -369,6 +389,6 @@ export class TitleScene extends Phaser.Scene {
   }
 
   resize(width: number, height: number): void {
-    this._handleResize(width, height);
+    this._setKeyArtTexture(width, height);
   }
 }

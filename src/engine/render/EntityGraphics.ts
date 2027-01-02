@@ -25,7 +25,6 @@ import { ensureSpriteAnims, frameForState, animKeyForState } from './SpriteSheet
 import { normalizeParts } from '@/core/ai/aiSpec';
 import { drawAiParts, drawAiFallback, drawAiShadow } from './AiVectorDraw';
 
-let _renderersRegistered = false;
 const CHARACTER_VISUAL_SCALE = 1.24;
 const HUMAN_FRAME_WIDTH = 36;
 const HUMAN_FRAME_HEIGHT = 68;
@@ -33,12 +32,6 @@ const HUMAN_FRAME_HEIGHT = 68;
 interface HumanClothingLayers {
   shirt: Phaser.GameObjects.Sprite;
   pants: Phaser.GameObjects.Sprite;
-}
-
-function ensureRegistered(): void {
-  if (_renderersRegistered) return;
-  registerAllRenderers();
-  _renderersRegistered = true;
 }
 
 /**
@@ -52,7 +45,7 @@ export function createEntityGraphics(
   scene: Phaser.Scene,
   e: GameEntity,
 ): Phaser.GameObjects.GameObject {
-  ensureRegistered();
+  registerAllRenderers();
   // 熔岩是关卡固定的环境元素；独立绘制火舌，避免 fire atlas 的透明边缘在 WebGL 采样时形成方形底。
   if (e.typeId === 'lava') {
     const g = scene.add.graphics();

@@ -389,7 +389,6 @@ export class SettingsScene extends Phaser.Scene {
     // 静音 toggle
     const muteToggle = this._toggle(s.muted, (next) => {
       music.setMuted(next);
-      sfx.setMuted(next);
       this._persist({ muted: next });
       this._applySlidersDisabled(next);
       if (!next) sfx.play('ui');

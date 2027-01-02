@@ -12,6 +12,7 @@ export interface WorldMapNode {
   id: string;
   title: string;
   subtitle?: string;
+  landmark?: HTMLCanvasElement;
   /** 在地图舞台中的百分比坐标，范围外的值会被裁剪到 4%～96%。 */
   x: number;
   y: number;
@@ -181,6 +182,10 @@ export class WorldMapOverlay {
       .world-map-overlay__node[aria-pressed="true"] { background:#f0bd3c; }
       .world-map-overlay__node:disabled { cursor:not-allowed;opacity:.62;filter:grayscale(.35); }
       .world-map-overlay__node-icon { display:grid;place-items:center;width:27px;height:27px;color:var(--node-accent,#3d2200); }
+      .world-map-overlay__node-icon:has(canvas) {position:relative;height:32px;}
+      .world-map-overlay__node-icon canvas {width:40px;height:40px;position:absolute;bottom:0;}
+      .world-map-overlay__node-icon:has(canvas) svg {position:absolute;right:-12px;bottom:0;width:15px;padding:1px;background:#fff4ce;border-radius:6px;}
+      .world-map-overlay__node:has(canvas) {padding-block:4px;gap:1px;}
       .world-map-overlay__node-label { max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
       .world-map-overlay__node-state { display:flex;align-items:center;gap:3px;font-size:10px;color:#6a3d08; }
       .world-map-overlay__footer { display:flex;align-items:stretch;gap:14px;min-height:74px; }
@@ -284,7 +289,7 @@ export class WorldMapOverlay {
     this.el.style.display = 'none';
 
     this.keyListener = (event) => this.handleKeyDown(event);
-    window.addEventListener('keydown', this.keyListener);
+    window.addEventListener('keydown', this.keyListener, true);
     document.body.appendChild(this.el);
     this.render();
   }
@@ -330,7 +335,7 @@ export class WorldMapOverlay {
 
   destroy(): void {
     this.open = false;
-    window.removeEventListener('keydown', this.keyListener);
+    window.removeEventListener('keydown', this.keyListener, true);
     this.el.remove();
     this.nodeButtons.clear();
   }
@@ -375,7 +380,10 @@ export class WorldMapOverlay {
 
       const icon = document.createElement('span');
       icon.className = 'world-map-overlay__node-icon';
-      icon.innerHTML = unlocked ? ICON_STAR : ICON_LOCK;
+      if (node.landmark) {
+        icon.append(node.landmark);
+        if (!unlocked) icon.insertAdjacentHTML('beforeend',ICON_LOCK);
+      } else icon.innerHTML = unlocked ? ICON_STAR : ICON_LOCK;
       const label = document.createElement('span');
       label.className = 'world-map-overlay__node-label';
       label.textContent = node.title;
@@ -447,6 +455,7 @@ export class WorldMapOverlay {
     if (!this.open) return;
     if (event.key === 'Escape' || event.code === 'Escape') {
       event.preventDefault();
+      event.stopImmediatePropagation();
       this.close();
       return;
     }

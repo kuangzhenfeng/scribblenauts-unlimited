@@ -11,10 +11,14 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "phaser": "^4.2.1"
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "lucide": "^1.98.0",
+    "phaser": "^4.2.1",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@types/node": "^26.1.1",
+    "@types/three": "^0.188.0",
     "jsdom": "^29.1.1",
     "typescript": "^5.9.3",
     "vite": "^6.4.3",

@@ -6,7 +6,7 @@
  *
  * 多帧动画对象（maxwell/bird/fish/tentacled/car/fire/water/steam/starite）
  * 各帧序列不同，显式逐个注册；其余单帧静态物件统一从 SPRITE_SPECS 派生，
- * 注册=声明意图（该对象应是 sprite），磁盘是否真有图由 PreloadScene 加载 +
+ * 注册声明精灵帧信息，场景按需加载纹理，
  * EntityGraphics 运行期按纹理存在性分派兜底，二者职责分离。
  */
 

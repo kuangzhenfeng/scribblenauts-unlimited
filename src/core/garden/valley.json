@@ -1,0 +1,11 @@
+{
+  "halfWidth": 24,
+  "halfDepth": 15,
+  "orchard": { "x": -3.65, "z": 0, "radius": 2.15 },
+  "pasture": { "x": 2.25, "z": 3.45, "radius": 1.95 },
+  "windmill": { "x": 5.65, "z": -1.6, "radius": 2.05 },
+  "springs": { "x": -16, "z": -8, "radius": 3.25 },
+  "forge": { "x": 16, "z": -8, "radius": 3.25 },
+  "grove": { "x": 11, "z": 10, "radius": 3.25 },
+  "harbor": { "x": -17, "z": 10.8 }
+}

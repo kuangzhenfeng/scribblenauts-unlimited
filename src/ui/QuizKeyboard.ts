@@ -239,9 +239,20 @@ export class QuizKeyboard {
       @media (max-width:390px) {
         #quiz-keyboard .quiz-clear-label { display:none; }
       }
-      @media (orientation:landscape) and (max-height:520px) {
-        #quiz-keyboard { border-radius:${QUIZ_RADIUS_MD} !important; }
-        #quiz-keyboard > div:first-child { width:min(720px,100%); }
+      @media (orientation:landscape) and (max-height:650px) {
+        #quiz-keyboard {
+          width:56vw !important; left:auto !important; right:6px !important; transform:none !important;
+          justify-content:safe center; padding:6px 8px !important;
+        }
+        #quiz-keyboard .quiz-keyboard-input-zone { padding:4px !important; }
+        #quiz-keyboard .quiz-keyboard-input-zone::before, #quiz-keyboard .quiz-clear-label { display:none; }
+        #quiz-keyboard .quiz-input-display, #quiz-keyboard .quiz-candidate-list {
+          min-height:34px !important; padding:2px 6px !important;
+        }
+        #quiz-keyboard button { height:clamp(30px,10vh,46px) !important; min-height:0 !important; }
+        #quiz-question-card { width:calc(44vw - 20px) !important; left:22vw !important; }
+        #quiz-question-card .quiz-question-prompt { font-size:15px !important; -webkit-line-clamp:3; }
+        #quiz-hud { right:56vw !important; }
       }
       @media (orientation:portrait) {
         #quiz-keyboard { top:auto !important; height:auto !important; max-height:none !important; min-height:0 !important; overflow-y:visible !important; }
@@ -298,6 +309,11 @@ export class QuizKeyboard {
    * 若只返回 offsetHeight 会漏掉 bottom 间距，导致上屏视口底部延伸到键盘背后被遮挡。
    * 这里直接用 getBoundingClientRect 测量元素顶部 y，反推总占据高度，准确且无 CSS 解析。
    */
+  get stageWidth(): number {
+    return matchMedia('(orientation:landscape) and (max-height:650px)').matches
+      ? this.el.getBoundingClientRect().left : window.innerWidth;
+  }
+
   getHeight(): number {
     const rect = this.el.getBoundingClientRect();
     return Math.max(0, window.innerHeight - rect.top);

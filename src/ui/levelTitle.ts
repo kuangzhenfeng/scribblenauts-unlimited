@@ -1,0 +1,50 @@
+import { getLang } from '@/core/i18n/I18n';
+
+/** 关卡双语标题，选关和地图共用。 */
+const LEVEL_TITLE: Record<string, { zh: string; en: string }> = {
+  'overworld-meadow': { zh: '丛林草地', en: 'Jungle Meadow' },
+  'stage-cave': { zh: '洞穴探险', en: 'Cave Adventure' },
+  'stage-snow': { zh: '雪原秘境', en: 'Snow Realm' },
+  'stage-desert': { zh: '沙漠迷城', en: 'Desert Maze' },
+  'stage-volcano': { zh: '火山熔炉', en: 'Volcano Forge' },
+  'stage-storybook': { zh: '故事书堡', en: 'Storybook Keep' },
+  'stage-clockwork': { zh: '齿轮站', en: 'Clockwork Station' },
+  'stage-palindromeda': { zh: '回文星窟', en: 'Palindromeda' },
+  'stage-syntax-station': { zh: '句法站', en: 'Syntax Station' },
+  'stage-verdant-grove': { zh: '翡翠林地', en: 'Verdant Grove' },
+  'stage-moonlit-cavern': { zh: '月影洞窟', en: 'Moonlit Cavern' },
+  'stage-frost-fair': { zh: '极光集市', en: 'Frost Fair' },
+  'stage-sand-scriptorium': { zh: '沙海书院', en: 'Sand Scriptorium' },
+  'stage-ember-foundry': { zh: '余烬铸造厂', en: 'Ember Foundry' },
+  'stage-river-market': { zh: '河畔集市', en: 'River Market' },
+  'stage-sky-observatory': { zh: '云端观测站', en: 'Sky Observatory' },
+  'stage-ruined-garden': { zh: '荒园遗迹', en: 'Ruined Garden' },
+  'stage-crystal-archive': { zh: '水晶档案馆', en: 'Crystal Archive' },
+  'stage-aurora-camp': { zh: '极光营地', en: 'Aurora Camp' },
+  'stage-dune-caravan': { zh: '沙丘商队', en: 'Dune Caravan' },
+  'stage-lava-laboratory': { zh: '熔岩实验室', en: 'Lava Laboratory' },
+  'stage-wildwood-theater': { zh: '野林剧场', en: 'Wildwood Theater' },
+  'stage-final-workshop': { zh: '终极工坊', en: 'Final Workshop' },
+  'stage-comma-canopy': { zh: '逗号树冠', en: 'Comma Canopy' },
+  'stage-question-cavern': { zh: '问号洞窟', en: 'Question Cavern' },
+  'stage-exclaim-snowfield': { zh: '惊叹雪原', en: 'Exclaim Snowfield' },
+  'stage-colon-dunes': { zh: '冒号沙丘', en: 'Colon Dunes' },
+  'stage-semicolon-volcano': { zh: '分号火山', en: 'Semicolon Volcano' },
+  'stage-ellipsis-meadow': { zh: '省略号草甸', en: 'Ellipsis Meadow' },
+  'stage-bracket-cave': { zh: '括号洞室', en: 'Bracket Cave' },
+  'stage-quote-snow': { zh: '引号雪谷', en: 'Quote Snow Valley' },
+  'stage-dash-desert': { zh: '破折号荒漠', en: 'Dash Desert' },
+  'stage-slash-volcano': { zh: '斜杠熔流', en: 'Slash Lavaflow' },
+  'stage-parenthesis-grove': { zh: '圆括号林地', en: 'Parenthesis Grove' },
+  'stage-asterisk-archive': { zh: '星号档案洞', en: 'Asterisk Archive' },
+  'stage-plus-snowfield': { zh: '加号冰原', en: 'Plus Icefield' },
+  'stage-equals-desert': { zh: '等号沙海', en: 'Equals Sands' },
+  'stage-hashtag-foundry': { zh: '井号铸场', en: 'Hashtag Foundry' },
+  'stage-arrow-meadow': { zh: '箭头草原', en: 'Arrow Meadow' },
+  'stage-ampersand-cavern': { zh: '与号深窟', en: 'Ampersand Cavern' },
+  'stage-final-mark': { zh: '终止符之门', en: 'Final Mark Gate' },
+};
+
+export function levelTitle(id: string) {
+  return LEVEL_TITLE[id]?.[getLang()] ?? id;
+}

@@ -15,6 +15,9 @@
  */
 
 import Phaser from 'phaser';
+import { Theatre } from '@/engine/theatre/Theatre';
+import { loadSceneArt } from '@/engine/render/renderers';
+import { Stage } from '@/engine/theatre/Stage';
 import { EntityManager } from '@/game/EntityManager';
 import { TagIndex } from '@/core/rules/TagIndex';
 import { Spawner } from '@/game/Spawner';
@@ -110,6 +113,7 @@ function createNoPhysicsStub(): Physics {
 
 export class QuizScene extends Phaser.Scene {
   private entities!: EntityManager;
+  private stage?: Stage;
   private tagIndex!: TagIndex;
   private spawner!: Spawner;
   private camera!: Camera;
@@ -185,17 +189,22 @@ export class QuizScene extends Phaser.Scene {
     this.events.once('shutdown', this.shutdown, this);
     QuizHud.injectStyle();
     this.entities = new EntityManager();
+    const entities = this.entities;
+    const theatre = await Theatre.open(this, true);
+    if (!this.sys.isActive() || entities !== this.entities) return;
+    await loadSceneArt(this, theatre?.models);
+    if (!this.sys.isActive() || entities !== this.entities) return;
+    this.stage = theatre && new Stage(theatre, entities);
     this.tagIndex = new TagIndex();
     this.camera = new Camera(this.cameras.main);
 
-    // 渲染器已在 PreloadScene 注册，此处无需重复
     // 无物理模式：注入占位 stub 替代真实 Physics，生物/物品为纯视觉 sprite（无 Matter body）
     this.spawner = new Spawner(
       this,
       this.entities,
       createNoPhysicsStub(),
       this.tagIndex,
-      (_scene, e) => createEntityGraphics(this, e),
+      (_scene, e) => this.stage?.anchor(e) ?? createEntityGraphics(this, e),
       () => this.time.now,
     );
 
@@ -214,14 +223,15 @@ export class QuizScene extends Phaser.Scene {
     // 物品落点 RNG：以 questionSeed 派生独立子流，与题序 RNG 解耦（同 seed 同落点序列）
     this.spawnRng = mulberry32(hashString(`quiz-spawn:${this.questionSeed}`));
 
-    // 独立问答情境：背景主体放在上半屏，底部保持低信息以容纳不同高度的键盘。
-    this.cameras.main.setBackgroundColor(QUIZ_BG_TOP);
     this.previousCanvasBackground = this.game.canvas.style.backgroundColor;
-    this.game.canvas.style.backgroundColor = QUIZ_BG_TOP;
-    this._buildCanvasBackground();
+    if (!this.stage) {
+      this.cameras.main.setBackgroundColor(QUIZ_BG_TOP);
+      this.game.canvas.style.backgroundColor = QUIZ_BG_TOP;
+      this._buildCanvasBackground();
+    }
     // 固定背景覆盖全屏，键盘只遮挡低信息草地，不改变题面和实体的语义位置。
     this.camera.clampTo = undefined;
-    music.setMood('meadow');
+    music.start('quiz');
 
     // 视觉增强：保留粒子与生成动效（趣味性来源），跳过纸感氛围滤镜（学习软件要真实色彩）
     ensureParticleTextures(this);
@@ -250,15 +260,7 @@ export class QuizScene extends Phaser.Scene {
     });
 
     // 订阅 resize：重算相机视口（视口 = 窗口高 - 顶栏 - 任务卡 - 键盘）
-    this.scale.on('resize', (gameSize: Phaser.Structs.Size) => {
-      if (this.resizeTimer !== undefined) window.clearTimeout(this.resizeTimer);
-      this.resizeTimer = window.setTimeout(() => {
-        void gameSize;
-        this._applyViewport();
-        this.fxFx.resize();
-        this.resizeTimer = undefined;
-      }, 80);
-    });
+    this.scale.on('resize', this.onStageResize, this);
 
     this.ready = true;
     // 顶栏/任务卡/键盘已挂载，立即钉位任务卡并应用视口（顶栏高度可同步测得）
@@ -266,6 +268,14 @@ export class QuizScene extends Phaser.Scene {
     // 出第一题
     this._nextQuestion();
     log.info('QuizScene.create done', { tier: this.tier, standard: this.standard, poolSize: this.roundPicker.hasQuestion });
+  }
+
+  private onStageResize() {
+    if (this.resizeTimer !== undefined) window.clearTimeout(this.resizeTimer);
+    this.resizeTimer = window.setTimeout(() => {
+      this._applyViewport();
+      this.fxFx.resize();
+    }, 80);
   }
 
   update(_time: number, deltaMs: number): void {
@@ -278,7 +288,7 @@ export class QuizScene extends Phaser.Scene {
     for (const e of this.entities.all()) {
       const ge = e as GameEntity;
       ge.state.animTime += deltaMs;
-      syncGraphics(ge);
+      if (!(ge.gameObject instanceof Phaser.GameObjects.Zone)) syncGraphics(ge);
     }
   }
 
@@ -300,10 +310,14 @@ export class QuizScene extends Phaser.Scene {
     this.keyboard?.setLandscapeTop(undefined);
     const naturalKeyboardHeight = this.keyboard?.getHeight() ?? 0;
     const naturalKeyboardTop = totalH - naturalKeyboardHeight;
-    if (landscape && naturalKeyboardTop < keyboardTop + 6) {
+    const stageWidth = this.keyboard.stageWidth;
+    const split = stageWidth < this.scale.width;
+    if (split) {
+      this.keyboard.setLandscapeTop(topH + 10);
+    } else if (landscape && naturalKeyboardTop < keyboardTop + 6) {
       this.keyboard?.setLandscapeTop(keyboardTop + 6);
     }
-    const kbH = this.keyboard?.getHeight() ?? 0;
+    const kbH = split ? 0 : this.keyboard.getHeight();
     const sceneBottom = Math.max(sceneTop, totalH - kbH);
     const feedbackHeight = 48;
     const feedbackMaxTop = sceneBottom - feedbackHeight - 8;
@@ -315,7 +329,7 @@ export class QuizScene extends Phaser.Scene {
     const viewH = totalH;
     cam.setViewport(0, 0, this.scale.width, viewH);
     // 背景独立覆盖整个浏览器画布，透明顶栏上方也必须显示同一张插画。
-    this._coverBackground(cam.x, cam.y);
+    if (!this.stage) this._coverBackground(cam.x, cam.y);
     // 把提问生物放在上半屏安全区：题面结束后留出少量呼吸空间，同时避开任意高度的输入台。
     // 背景下半屏没有关键装饰，因此窄屏裁切时只会牺牲草地纹理，不会截断情境信息。
     const focusMin = Math.max(sceneTop + 148, keyboardTop + 28);
@@ -325,8 +339,11 @@ export class QuizScene extends Phaser.Scene {
     const focusScreenY = focusMax >= focusMin
       ? Math.min(focusMax, Math.max(focusMin, idealFocusY))
       : Math.max(sceneTop + 148, Math.min(sceneBottom - 48, idealFocusY));
-    const focusWorldY = CREATURE_Y + (viewH / 2 - focusScreenY);
-    this.camera.snapTo(CREATURE_X, focusWorldY);
+    const available = sceneBottom - keyboardTop;
+    const center = this.stage ? keyboardTop + Math.max(18, available * 0.51) : focusScreenY;
+    this.stage?.arrangeQuiz(CREATURE_X, CREATURE_Y, available, stageWidth);
+    const focusWorldY = CREATURE_Y + (viewH / 2 - center);
+    this.camera.snapTo(CREATURE_X + (this.scale.width - stageWidth) / 2, focusWorldY);
   }
 
   /**
@@ -368,7 +385,14 @@ export class QuizScene extends Phaser.Scene {
     this.backgroundImage.setScale(scale);
   }
 
-  /** 玩家点选名词候选 / 按生成 → 复用 parse 解析形容词+名词 → 生成物品 → 判定 */
+  private answerPosition() {
+    if (this.stage) return this.stage.answerSlot();
+    return {
+      spawnX: CREATURE_X + (this.spawnRng() * 2 - 1) * SPAWN_RANDOM_RANGE,
+      spawnY: CREATURE_Y + SPAWN_OFFSET_Y,
+    };
+  }
+
   private _onPick(fullText: string): void {
     // AI 生成物品模式优先：开放问答（题目由 AI 生成，判定开放，非内置物品走 AI spec）
     if (this._openMode()) {
@@ -392,8 +416,7 @@ export class QuizScene extends Phaser.Scene {
     // 判定
     const correct = checkAnswer(this.currentQuestion, candidate);
     // 生成物品到生物前方中央附近随机位置（避免多次答题堆叠同一点）
-    const spawnX = this.creatureEntity.bodyPositionX + (this.spawnRng() * 2 - 1) * SPAWN_RANDOM_RANGE;
-    const spawnY = this.creatureEntity.bodyPositionY + SPAWN_OFFSET_Y;
+    const { spawnX, spawnY } = this.answerPosition();
     const r = this.spawner.spawnCandidate(candidate, spawnX, spawnY);
     if (r.reason) {
       log.warn('quiz spawn rejected', { reason: r.reason });
@@ -635,8 +658,7 @@ export class QuizScene extends Phaser.Scene {
   /** 内置词生成 + AI 开放判定（复用现有 spawnCandidate，判定改由 AI 完成） */
   private _openSpawnAndJudge(candidate: ParseCandidate): void {
     if (!this.creatureEntity) return;
-    const spawnX = this.creatureEntity.bodyPositionX + (this.spawnRng() * 2 - 1) * SPAWN_RANDOM_RANGE;
-    const spawnY = this.creatureEntity.bodyPositionY + SPAWN_OFFSET_Y;
+    const { spawnX, spawnY } = this.answerPosition();
     const r = this.spawner.spawnCandidate(candidate, spawnX, spawnY);
     if (r.reason) {
       log.warn('quiz open spawn rejected', { reason: r.reason });
@@ -714,8 +736,7 @@ export class QuizScene extends Phaser.Scene {
       tags: { material: new Set(), temperature: 'normal', state: new Set(), behavior: new Set(), flags: new Set() },
       behaviors: [],
     };
-    const spawnX = this.creatureEntity.bodyPositionX + (this.spawnRng() * 2 - 1) * SPAWN_RANDOM_RANGE;
-    const spawnY = this.creatureEntity.bodyPositionY + SPAWN_OFFSET_Y;
+    const { spawnX, spawnY } = this.answerPosition();
     const r = this.spawner.spawnEntry(entry, undefined, spawnX, spawnY);
     if (!r.entity) return undefined;
     const spawnScreen = this.camera.worldToScreen(spawnX, spawnY);
@@ -1053,6 +1074,9 @@ export class QuizScene extends Phaser.Scene {
   }
 
   shutdown(): void {
+    this.ready = false;
+    this.stage = undefined;
+    this.scale.off('resize', this.onStageResize, this);
     this._invalidateAi();
     this.keyboard?.destroy();
     this.hud?.destroy();
@@ -1061,6 +1085,7 @@ export class QuizScene extends Phaser.Scene {
     this.creatureIdleTween?.remove();
     if (this.resizeTimer !== undefined) window.clearTimeout(this.resizeTimer);
     this.roundPicker?.clearItems();
+    this.backgroundImage = undefined;
     this.game.canvas.style.backgroundColor = this.previousCanvasBackground;
     log.info('QuizScene shutdown');
   }

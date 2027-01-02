@@ -20,7 +20,7 @@ export type FrameDef = string | string[];
 
 /** Sprite 渲染器定义。 */
 export interface SpriteRendererDef {
-  /** Phaser texture atlas key，由 PreloadScene 预加载。 */
+  /** Phaser 纹理图集键。 */
   atlasKey: string;
   /** 各 locomotion 状态的帧/帧序列，key 与 DrawState.locomotion 对应。 */
   frames: Partial<Record<string, FrameDef>>;
@@ -40,7 +40,7 @@ interface AtlasManifest {
 
 const _atlasManifests: AtlasManifest[] = [];
 
-/** 所有待加载的 atlas 清单，由 PreloadScene 读取。 */
+/** 场景按模型覆盖情况选取所需图集。 */
 export const SPRITE_ATLASES: readonly AtlasManifest[] = _atlasManifests;
 
 /**

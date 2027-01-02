@@ -52,7 +52,7 @@ const KEY = 'scribblenauts.settings';
 
 const DEFAULTS: SettingsData = {
   language: 'zh',
-  musicVolume: 0,
+  musicVolume: 0.35,
   sfxVolume: 0.3,
   muted: false,
   orientation: 'auto',

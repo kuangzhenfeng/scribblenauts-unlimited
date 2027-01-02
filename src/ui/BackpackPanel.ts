@@ -11,6 +11,7 @@ import { UI_FONT, PAPER_BG, PAPER_BG_ALT, INK, PAPER_SHADOW, TORN_EDGE } from '.
 import { confirmDialog } from './ConfirmDialog';
 
 export interface BackpackPanelCallbacks {
+  portrait?: (id: string) => HTMLCanvasElement | undefined;
   /** 主线程将 typeId 交给 ObjectLibrary.getSpawnCandidate 后生成。 */
   onSpawn: (typeId: string) => void;
   onEdit?: (typeId: string) => void | Promise<void>;
@@ -171,6 +172,11 @@ export class BackpackPanel {
 
     const info = document.createElement('div');
     info.style.cssText = 'min-width:0';
+    const image = this.cb.portrait?.(item.typeId);
+    if (image) {
+      image.style.cssText = 'float:left;width:44px;margin-right:10px';
+      info.append(image);
+    }
     const name = document.createElement('div');
     name.textContent = getLang() === 'zh' ? item.zh.name : item.en.name;
     name.style.cssText = `font-size:15px;font-weight:900;color:${INK};white-space:nowrap;overflow:hidden;text-overflow:ellipsis`;
@@ -265,7 +271,7 @@ function panelStyle(): string {
     `color:${INK}`,
     `font-family:${UI_FONT}`,
     TORN_EDGE,
-    'z-index:51',
+    'z-index:54',
   ].join(';');
 }
 

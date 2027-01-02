@@ -33,6 +33,7 @@ export interface ChatConfig {
 
 /** chat 补全选项 */
 export interface ChatCompleteOptions {
+  signal?: AbortSignal;
   messages: ChatMessage[];
   /** 采样温度，默认 0.6 */
   temperature?: number;
@@ -232,6 +233,7 @@ async function rawRequest(
   maxTokens: number,
   thinking?: boolean,
   thinkingLevel?: 0 | 1 | 2,
+  signal?: AbortSignal,
 ): Promise<RequestResult> {
   const controller = new AbortController();
   const timeout = cfg.timeoutMs ?? 30000;
@@ -259,7 +261,7 @@ async function rawRequest(
         Authorization: `Bearer ${cfg.apiKey}`,
       },
       body: JSON.stringify(body),
-      signal: controller.signal,
+      signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
     });
   try {
     // 首次尝试 chatEndpoint；根路径/无路径段 baseUrl 若返回非 JSON（如网关管理后台 HTML），
@@ -306,7 +308,7 @@ export async function chatComplete(
 ): Promise<ChatCompleteResult> {
   const temperature = opts.temperature ?? 0.6;
   const maxTokens = opts.maxTokens ?? 5000;
-  const r = await rawRequest(cfg, opts.messages, temperature, maxTokens, opts.thinking, opts.thinkingLevel);
+  const r = await rawRequest(cfg, opts.messages, temperature, maxTokens, opts.thinking, opts.thinkingLevel, opts.signal);
   if (!r.ok || r.content === undefined) {
     const err = r.error ?? new ChatError('network', 'request failed');
     log.warn('ai chat complete failed', { kind: err.kind, status: err.status });

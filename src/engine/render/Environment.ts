@@ -19,7 +19,6 @@
 import Phaser from 'phaser';
 import type { AABB, Decoration, LevelData } from '@/core/types/level';
 import { getRendererEntry } from './registry';
-import { registerAllRenderers } from './renderers';
 import { frameForState } from './SpriteSheet';
 import { log } from '@/util/log';
 
@@ -128,6 +127,7 @@ export class Environment {
   private theme: EnvTheme = THEMES.meadow;
   private themeId = 'meadow';
   private backgroundId = 'meadow';
+  private buildId = 0;
   private bounds: AABB = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
   private gameObjects: Phaser.GameObjects.GameObject[] = [];
   /** 依赖窗口尺寸的固定屏层（远板/天空/山/云/中景），resize 时销毁重建 */
@@ -139,10 +139,6 @@ export class Environment {
   private cloudOffset = 0;
   private portalGfx: Phaser.GameObjects.Graphics[] = [];
   private swayObjects: { go: Phaser.GameObjects.GameObject & { rotation: number }; baseRotation: number; phase: number }[] = [];
-  /** 处理背景贴图晚于环境层创建完成的有限次刷新。 */
-  private assetRefreshTimer: Phaser.Time.TimerEvent | undefined;
-  /** 当前 Environment 已经开始加载的区域背景键，避免同一场景重复请求。 */
-  private readonly queuedBackgroundKeys = new Set<string>();
 
   constructor(scene: Phaser.Scene) {
     this.scene = scene;
@@ -151,6 +147,7 @@ export class Environment {
   /** 关卡加载后重建所有层（由 WorldScene.create 与关卡切换调用） */
   build(level: LevelData): void {
     this.dispose();
+    const buildId = ++this.buildId;
     this.theme = THEMES[level.theme] ?? THEMES.meadow;
     this.themeId = level.theme ?? 'meadow';
     this.backgroundId = level.background ?? this.themeId;
@@ -160,7 +157,6 @@ export class Environment {
     // 远景层：若主题对应生图板已加载则用之，否则回退程序化分层绘制
     const farKey = `bg-far-${this.backgroundId}`;
     const nearKey = `bg-near-${this.backgroundId}`;
-    this.queueBackgroundAssets([farKey, nearKey]);
     const hasFar = this.scene.textures.exists(farKey);
     const hasNear = this.scene.textures.exists(nearKey);
 
@@ -190,7 +186,13 @@ export class Environment {
     // jungle 专属远景层（光晕/哥特建筑/侧树）已烧入生图远板，仅程序化回退时绘制
     if (level.theme === 'jungle' && !hasFar) this.buildJungleExtra(width, height);
 
-    this.scheduleAssetRefresh(width, height, hasFar, hasNear);
+    if (!hasFar || !hasNear) {
+      void this.loadBackgroundAssets(level).then(() => {
+        if (!this.scene.scene.isActive() || this.buildId !== buildId) return;
+        if (!hasNear && this.scene.textures.exists(nearKey)) this.buildNearPlate(nearKey);
+        this.resize(this.scene.scale.width, this.scene.scale.height);
+      });
+    }
     log.info('environment built', { theme: level.theme, background: this.backgroundId, layers: this.gameObjects.length + this.resizableGos.length, far: hasFar, near: hasNear });
   }
 
@@ -247,47 +249,25 @@ export class Environment {
     }
   }
 
-  /**
-   * 预加载资源量较大时，个别背景可能在 WorldScene 已开始装配后才进入纹理表。
-   * 仅在首次缺图时短暂轮询；一旦纹理到达就重铺固定屏层，避免永久停留在回退背景。
-   */
-  private scheduleAssetRefresh(width: number, height: number, hadFar: boolean, hadNear: boolean, attempt = 0): void {
-    if ((hadFar && hadNear) || attempt >= 8) return;
-    this.assetRefreshTimer?.remove(false);
-    this.assetRefreshTimer = this.scene.time.delayedCall(250, () => {
-      this.assetRefreshTimer = undefined;
-      if (!this.scene.scene.isActive()) return;
-      const hasFar = this.scene.textures.exists(`bg-far-${this.backgroundId}`);
-      const hasNear = this.scene.textures.exists(`bg-near-${this.backgroundId}`);
-      if (hasFar !== hadFar || hasNear !== hadNear) {
-        this.resize(width, height);
-        return;
-      }
-      this.scheduleAssetRefresh(width, height, hadFar, hadNear, attempt + 1);
-    });
-  }
-
-  /**
-   * 进入区域时只加载当前区域的远板/近板，避免启动阶段为全部区域预加载大图导致 Loader 阻塞。
-   * 使用原生 Image 加入 Phaser TextureManager，不与精灵 atlas 的 Loader 队列争用。
-   */
-  private queueBackgroundAssets(keys: string[]): void {
-    const missing = keys.filter((key) => !this.scene.textures.exists(key) && !this.queuedBackgroundKeys.has(key));
-    for (const key of missing) {
-      this.queuedBackgroundKeys.add(key);
+  /** 首关和切换区域共用同一条加载路径，图片缺失时保留程序化背景。 */
+  async loadBackgroundAssets(level: LevelData): Promise<void> {
+    const background = level.background ?? level.theme;
+    const { textures } = this.scene;
+    await Promise.all(['far', 'near'].map(async layer => {
+      const key = `bg-${layer}-${background}`;
+      if (textures.exists(key)) return;
       const image = new Image();
-      image.onload = () => {
-        if (!this.scene.textures.exists(key)) this.scene.textures.addImage(key, image);
-        if (this.scene.scene.isActive()) this.resize(this.scene.scale.width, this.scene.scale.height);
-      };
-      image.onerror = () => log.warn('background asset load failed', { key });
       image.src = `assets/backgrounds/${key}.png`;
-    }
+      try {
+        await image.decode();
+        if (!textures.exists(key)) textures.addImage(key, image);
+      } catch {
+        log.warn('background asset load failed', { key });
+      }
+    }));
   }
 
   private dispose(): void {
-    this.assetRefreshTimer?.remove(false);
-    this.assetRefreshTimer = undefined;
     for (const go of this.gameObjects) go.destroy();
     for (const go of this.resizableGos) go.destroy();
     this.gameObjects = [];
@@ -808,7 +788,6 @@ export class Environment {
   /** 装饰：按 decorations 放置，用 sprite 渲染器绘制 */
   private buildDecorations(decorations?: Decoration[]): void {
     if (!decorations) return;
-    registerAllRenderers(); // 确保渲染器已注册（vector + sprite）
     for (const d of decorations) {
       const entry = getRendererEntry(d.kind);
       if (!entry) {

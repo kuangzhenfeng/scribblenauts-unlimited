@@ -8,6 +8,9 @@
  */
 
 import Phaser from 'phaser';
+import { Theatre } from '@/engine/theatre/Theatre';
+import { loadSceneArt } from '@/engine/render/renderers';
+import { Stage } from '@/engine/theatre/Stage';
 import { Physics } from '@/engine/physics/Physics';
 import { EntityManager } from '@/game/EntityManager';
 import { TagIndex } from '@/core/rules/TagIndex';
@@ -75,6 +78,7 @@ import { sfx } from '@/audio/SoundEffects';
 import { loadSettings } from '@/core/data/settings/SettingsStore';
 import { ICON_BACKPACK, ICON_MAP, ICON_MAXWELL, ICON_PENCIL, ICON_ROTATE, ICON_SHARD, ICON_STAR, ICON_TROPHY } from '@/ui/icons';
 import { UI_FONT } from '@/ui/paperStyle';
+import { levelTitle } from '@/ui/levelTitle';
 import type { GameEntity } from '@/game/Entity';
 import type { LevelData } from '@/core/types/level';
 import type { ParseCandidate, ParsedAdjective } from '@/core/lex/InputParser';
@@ -99,12 +103,13 @@ function themeToMood(theme: string, bgm?: string): MusicMood {
 export class WorldScene extends Phaser.Scene {
   private phys!: Physics;
   private entities!: EntityManager;
+  private stage?: Stage;
   private tagIndex!: TagIndex;
   private ruleEngine!: RuleEngine;
   private spawner!: Spawner;
   private camera!: Camera;
   private level!: LevelManager;
-  private environment!: Environment;
+  private environment?: Environment;
   private player!: PlayerController;
   private picker!: MousePicker;
   private behavior!: BehaviorSystem;
@@ -170,18 +175,22 @@ export class WorldScene extends Phaser.Scene {
     this.events.once('shutdown', this.shutdown, this);
     this.clearUiOverlays();
     const { width, height } = this.scale;
-    void width;
-    void height;
 
     // 装配核心系统
     this.phys = new Physics(this);
     this.entities = new EntityManager();
+    const entities = this.entities;
+    const theatre = await Theatre.open(this, true);
+    if (!this.sys.isActive() || entities !== this.entities) return;
+    await loadSceneArt(this, theatre?.models);
+    if (!this.sys.isActive() || entities !== this.entities) return;
+    this.stage = theatre && new Stage(theatre, entities);
     this.tagIndex = new TagIndex();
     this.effectResults = new EffectResultLog();
     this.camera = new Camera(this.cameras.main);
     this.save = new SaveStore();
     this.objectLibrary = new ObjectLibrary(this.save);
-    this.environment = new Environment(this);
+    this.environment = theatre ? undefined : new Environment(this);
 
     // effect 依赖
     const deps: import('@/core/rules/effects').EffectDeps = {
@@ -230,7 +239,7 @@ export class WorldScene extends Phaser.Scene {
       this.entities,
       this.phys,
       this.tagIndex,
-      (_scene, e) => createEntityGraphics(this, e),
+      (_scene, e) => this.stage?.anchor(e) ?? createEntityGraphics(this, e),
       () => this.time.now,
     );
 
@@ -245,7 +254,7 @@ export class WorldScene extends Phaser.Scene {
     this.progress = new ProgressPanel();
     this.bubble = new SpeechBubble();
     this.objectEditor = new ObjectEditor(this.save);
-    this.objectEditorUi = new ObjectEditorUi(this.objectEditor);
+    this.objectEditorUi = new ObjectEditorUi(this.objectEditor, theatre?.portrait);
 
     // 进度回调
     const cb: ProgressCallbacks = {
@@ -313,7 +322,6 @@ export class WorldScene extends Phaser.Scene {
     this.dialog = new DialogSystem(this.entities, this.level, this.bubble, this.camera);
     this.questMarker = new QuestMarker(this, this.entities, this.level, this.dialog);
 
-    // 恢复存档：自定义物体 + 进度
     // 恢复存档：自定义物体、Starite 进度与叙事状态
     const saveData = await this.restoreSave();
     // 难度设置 + 题目种子均来自存档（设置页统一配置），跨关 load 复用
@@ -324,7 +332,7 @@ export class WorldScene extends Phaser.Scene {
     // 加载首关（支持选关场景传入 levelId）
     const startLevelId = data.levelId ?? START_LEVEL;
     const startLevel = LevelManager.listLevels().find((level) => level.id === startLevelId);
-    if (startLevel) await this.loadBackgroundAssets(startLevel);
+    if (this.environment && startLevel) await this.environment.loadBackgroundAssets(startLevel);
     this.effectResults.clear();
     this.level.load(startLevelId, undefined, {
       tier: this.diffTier,
@@ -333,7 +341,7 @@ export class WorldScene extends Phaser.Scene {
       filterBasic: loadSettings().filterBasicQuestions,
     });
     this.camera.clampTo = this.level.currentLevel?.bounds;
-    this.environment.build(this.level.currentLevel!);
+    this.buildWorld(this.level.currentLevel!);
     this.syncStaritePickup();
     music.start(themeToMood(this.level.currentLevel?.theme ?? 'meadow', this.level.currentLevel?.bgm));
     // 初始化顶栏挑战节点
@@ -489,7 +497,8 @@ export class WorldScene extends Phaser.Scene {
         const code = e.code;
         if (code === 'KeyO') {
           e.preventDefault();
-          this.objectEditorUi.toggle();
+          if (e.shiftKey) this.toggleObjectShardBoard();
+          else this.objectEditorUi.toggle();
         } else if (code === 'KeyN') {
           e.preventDefault();
           notebook.show();
@@ -541,10 +550,12 @@ export class WorldScene extends Phaser.Scene {
 
     // 窗口失焦：Phaser 全局 blur 事件（PlayerController 已用其清空按键集合，
     // 此处复用同一事件暂停游戏循环与音乐）
-    this.sys.game.events.on('blur', () => {
+    const onBlur = () => {
       this.cameraPanKeys.clear();
       if (!this.basicsOverlay?.isOpen && !this.victoryOverlay?.isOpen) this.pauseGame();
-    });
+    };
+    this.sys.game.events.on('blur', onBlur);
+    this.events.once('shutdown', () => this.sys.game.events.off('blur', onBlur));
 
     // ESC 暂停：避开输入框聚焦与 Notebook/ConfirmDialog 的 ESC 语义
     if (kb) {
@@ -584,14 +595,7 @@ export class WorldScene extends Phaser.Scene {
     else this.touchControls.hide();
 
     // 订阅 Phaser ScaleManager 的 RESIZE 事件，重建固定屏背景层 + 通知触屏控制重定位
-    this.scale.on('resize', (gameSize: Phaser.Structs.Size) => {
-      // 节流：高频拖窗/旋转时合并到 16ms 后执行，避免背景层反复重建卡顿
-      if (this.resizeTimer !== undefined) window.clearTimeout(this.resizeTimer);
-      this.resizeTimer = window.setTimeout(() => {
-        this.resize(gameSize.width, gameSize.height);
-        this.resizeTimer = undefined;
-      }, 80);
-    });
+    this.scale.on('resize', this.onStageResize, this);
 
     // landscape 偏好：竖屏时显示旋转提示遮罩（best-effort，iOS 非 PWA 无法 lock 的兜底）
     const orientationPref = loadSettings().orientation;
@@ -603,24 +607,6 @@ export class WorldScene extends Phaser.Scene {
     else if (!saveData.tutorialCompleted) this.showBasicsOverlay();
     else this.finishFirstRunFlow();
     log.info('WorldScene.create done', { width, height, level: startLevelId });
-  }
-
-  /** 首次进入区域时只等待当前区域的两张背景板，避免与实体 atlas 按需加载相互阻塞。 */
-  private async loadBackgroundAssets(level: Pick<LevelData, 'theme' | 'background'>): Promise<void> {
-    const background = level.background ?? level.theme;
-    const keys = [`bg-far-${background}`, `bg-near-${background}`];
-    const missing = keys.filter((key) => !this.textures.exists(key));
-    if (missing.length === 0) return;
-
-    await Promise.all(missing.map((key) => new Promise<void>((resolve) => {
-      const image = new Image();
-      image.onload = () => {
-        if (!this.textures.exists(key)) this.textures.addImage(key, image);
-        resolve();
-      };
-      image.onerror = () => resolve();
-      image.src = `assets/backgrounds/${key}.png`;
-    })));
   }
 
   /** 首次进入世界先讲清烂苹果与 Lily 诅咒，再进入原有基础操作卡。 */
@@ -716,9 +702,19 @@ export class WorldScene extends Phaser.Scene {
    * 窗口尺寸变化重布局：重建固定屏背景层 + 触屏控制重定位。
    * 由 ScaleManager RESIZE 事件触发（节流后调用），地面/平台/装饰等世界坐标层不动。
    */
+  private buildWorld(level: LevelData) {
+    this.stage?.build(level);
+    this.environment?.build(level);
+  }
+
+  private onStageResize(size: Phaser.Structs.Size) {
+    if (this.resizeTimer !== undefined) window.clearTimeout(this.resizeTimer);
+    this.resizeTimer = window.setTimeout(() => this.resize(size.width, size.height), 80);
+  }
+
   resize(width: number, height: number): void {
     if (!this.ready) return;
-    this.environment.resize(width, height);
+    this.environment?.resize(width, height);
     this.touchControls?.onResize();
     log.info('WorldScene resize', { width, height });
   }
@@ -736,6 +732,7 @@ export class WorldScene extends Phaser.Scene {
   private setupRichUi(saveData: Awaited<ReturnType<SaveStore['load']>>): void {
     const currentLevel = this.level.currentLevel!;
     this.backpackPanel = new BackpackPanel(this.objectLibrary, {
+      portrait: this.stage?.art.portrait,
       onSpawn: (typeId) => void this.spawnFromLibrary(typeId),
       onEdit: (typeId) => this.objectEditorUi.openForEntity({ typeId }),
       onDuplicate: async (typeId) => {
@@ -781,7 +778,7 @@ export class WorldScene extends Phaser.Scene {
     this.addUtilityButton('world-map-btn', '打开世界地图（M）', ICON_MAP, 122, () => this.openWorldMap());
     this.addUtilityButton('merit-board-btn', '打开挑战面板（J）', ICON_TROPHY, 176, () => this.meritBoard.show());
     this.addUtilityButton('starite-vision-btn', '打开 Starite Vision（V）', ICON_STAR, 230, () => this.stariteVision.show());
-    this.addUtilityButton('object-shard-btn', '打开 Object Shard 收集（O）', ICON_SHARD, 284, () => this.toggleObjectShardBoard());
+    this.addUtilityButton('object-shard-btn', '打开 Object Shard 收集（Shift+O）', ICON_SHARD, 284, () => this.toggleObjectShardBoard());
     this.addUtilityButton('family-board-btn', '打开家庭头像（K）', ICON_MAXWELL, 338, () => this.openFamilyBoard());
 
     const keyboard = this.input.keyboard;
@@ -794,7 +791,6 @@ export class WorldScene extends Phaser.Scene {
       keyboard.on('keydown-M', () => { if (shortcutAllowed()) this.openWorldMap(); });
       keyboard.on('keydown-J', () => { if (shortcutAllowed()) this.meritBoard.show(); });
       keyboard.on('keydown-V', () => { if (shortcutAllowed()) this.stariteVision.toggleFromShortcut(); });
-      keyboard.on('keydown-O', () => { if (shortcutAllowed()) this.toggleObjectShardBoard(); });
       keyboard.on('keydown-K', () => { if (shortcutAllowed()) this.openFamilyBoard(); });
     }
   }
@@ -878,7 +874,8 @@ export class WorldScene extends Phaser.Scene {
       pantsColor: avatar.pantsColor,
       skinColor: avatar.skinColor,
     };
-    if (player.rendererId === avatar.rendererId) {
+    if (this.stage || player.rendererId === avatar.rendererId) {
+      player.rendererId = avatar.rendererId;
       player.drawParams = nextDrawParams;
       return;
     }
@@ -938,13 +935,6 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private worldMapNodes(saveData: Awaited<ReturnType<SaveStore['load']>>): WorldMapNode[] {
-    const themeNames: Record<string, string> = {
-      jungle: '丛林草地',
-      cave: '幽暗洞穴',
-      snow: '冰雪荒原',
-      desert: '烈日沙漠',
-      volcano: '熔岩火山',
-    };
     const { tier, standard } = saveData.difficultySetting;
     return LevelManager.listLevels().map((level, index) => {
       const slots = level.challengeSlots ?? 3;
@@ -953,7 +943,8 @@ export class WorldScene extends Phaser.Scene {
       const position = worldMapNodePosition(index, LevelManager.LEVEL_ORDER.length);
       return {
         id: level.id,
-        title: themeNames[level.theme] ?? level.id,
+        title: levelTitle(level.id),
+        landmark: this.stage?.art.portrait(this.stage.art.landmark(level)),
         subtitle: `${index + 1} / ${LevelManager.LEVEL_ORDER.length}`,
         x: position.x,
         y: position.y,
@@ -1160,7 +1151,6 @@ export class WorldScene extends Phaser.Scene {
       this.progress.toast(r.reason);
       return false;
     }
-    if (r.entity?.gameObject) this.phys.attachBody(r.entity.gameObject, r.entity.body);
     if (r.entity) {
       const custom = getCustomDef(candidate.noun.entryId);
       this.goal.recordObjectType(custom?.baseTypeId ?? candidate.noun.entryId);
@@ -1170,7 +1160,10 @@ export class WorldScene extends Phaser.Scene {
     const fxSx = spawnScreen.x;
     const fxSy = spawnScreen.y;
     if (r.entity) this.spawnFx.playSpawn(r.entity, fxSx, fxSy);
-    void this.objectLibrary.recordSpawn(candidate.noun.entryId);
+    // 首次召唤会同时更新碎片进度与背包，两个读改写操作共用同一存档队列。
+    this.progressSaveQueue = this.progressSaveQueue.then(async () => {
+      await this.objectLibrary.recordSpawn(candidate.noun.entryId);
+    });
     return true;
   }
 
@@ -1409,7 +1402,7 @@ export class WorldScene extends Phaser.Scene {
           filterBasic: loadSettings().filterBasicQuestions,
         });
         this.camera.clampTo = this.level.currentLevel?.bounds;
-        if (this.level.currentLevel) this.environment.build(this.level.currentLevel);
+        if (this.level.currentLevel) this.buildWorld(this.level.currentLevel);
         music.setMood(themeToMood(this.level.currentLevel?.theme ?? 'meadow', this.level.currentLevel?.bgm));
         // 切关后重生点兜底为新关卡 playerStart
         if (this.level.currentLevel) {
@@ -1430,13 +1423,13 @@ export class WorldScene extends Phaser.Scene {
       }
     }
     // 8b) 环境层每帧更新（云漂移、门户脉动）+ 纸纹漂移
-    this.environment.update(_time, dt);
+    this.environment?.update(_time, dt);
     this.fxFx.update(dt);
     // 9) animTime + 渲染同步 + depth 排序
     for (const e of this.entities.all()) {
       const ge = e as GameEntity;
       ge.state.animTime += dt;
-      syncGraphics(ge);
+      if (!(ge.gameObject instanceof Phaser.GameObjects.Zone)) syncGraphics(ge);
       // 隐藏玩家本体（骑乘时）
       if (ge.gameObject) {
         (ge.gameObject as unknown as { setVisible: (v: boolean) => void }).setVisible(!ge.hidden);
@@ -1478,6 +1471,9 @@ export class WorldScene extends Phaser.Scene {
 
   /** 场景关闭时清理 DOM 浮层与监听器，避免切场景后残留 */
   shutdown(): void {
+    this.ready = false;
+    this.stage = undefined;
+    this.scale.off('resize', this.onStageResize, this);
     this.basicsOverlay?.destroy();
     this.basicsOverlay = undefined;
     this.storyIntroOverlay?.destroy();
